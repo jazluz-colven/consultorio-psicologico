@@ -993,5 +993,29 @@ aporte.
   `feature/hu-019-migracion-postgres` eliminada en local y remoto
   (2026-11-17).** La `RENDER_API_KEY` local fue retirada y la usuaria confirmó
   su revocación en el panel de Render (2026-11-17); no queda pendiente de
-  seguridad. Quedan `data/consultorio.db*` locales ignorados por Git y sin
+  seguridad. Quedan   `data/consultorio.db*` locales ignorados por Git y sin
   referencias en código.
+
+## Decisiones 2026-11-18 (acceso/roles y cierre 3.3)
+- Aprobado iniciar la spec **020** (`specs/020_acceso-por-roles/spec.md`, **borrador**):
+  19 RF, 13 RNF, 12 CL y 13 dudas abiertas (Q-1..Q-13). **No aprobada**; sin plan ni tareas.
+- **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
+  elaborar/aprobar la 020. No modificar antes.
+- **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
+- **Spec 020 APROBADA (2026-11-18)**: `specs/020_acceso-por-roles/spec.md`, **22 RF,
+  15 RNF y 13 CL**, sin dudas abiertas. Incluye Q-1..Q-13 y los dos ajustes finales:
+  el **cierre de sesión siempre se completa** aunque falle la auditoría (excepción a
+  RF-22) y **RNF-15** (contraseña de ≥12 caracteres, distinta del usuario y de la
+  inicial/temporal; cambio obligatorio también tras restablecimiento manual). Textos
+  contractuales aprobados. **Sin plan ni tareas: la planificación no está autorizada.**
+- **Producción (2026-11-18)**: la usuaria **no restaurará n8n en Render**; solo se
+  mantendrán los despliegues de la app actualizados. Las notificaciones en producción
+  quedan deshabilitadas (eventos `skipped`) y la gestión admin seguirá sin token hasta
+  que la 020 sustituya el acceso.
+- **3.3**: verificado que no quedan ficheros `.db` en el repo. **018 T6** sigue parcial
+  hasta la E2E con n8n local (restauración en curso). `chore/proyecto-docs`: **rescate
+  selectivo ejecutado** — `6eec6af` (skill sdd) y `bd5313a` (.opencode) sobre `main`;
+  tag de archivo `archive/chore-proyecto-docs-2026-11-18` (conserva la enmienda 011 para
+  después de la 020 y el resto del histórico); rama eliminada. La enmienda 018
+  «reservar primero» queda descartada.
+
