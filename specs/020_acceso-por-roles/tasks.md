@@ -1,0 +1,509 @@
+# Tareas 020 — Acceso interno con usuarios, sesión y roles
+
+> Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
+> **Estado: autorizadas — pendientes de ejecución. Nada está implementado.**
+> El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
+> (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
+> en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
+> marca hasta ejecutar y registrar evidencia (PASS/FAIL).
+> Estimación orientativa: 20–30 min por tarea; no es un compromiso.
+
+## Convenciones
+
+- `Cubre` = RF/RNF/CL de `spec.md`; `Pruebas` = IDs de `plan.md §14.3`.
+- Toda tarea termina con `python -m pytest -q` en verde **y** su prueba propia.
+- `TEST_DATABASE_URL` es obligatoria; no se admite `skip`.
+- Las tareas de la **Fase B están bloqueadas** hasta que 011/012 existan.
+
+---
+
+## Fase A — Acceso y protección de 018 (T1–T22)
+
+La Fase A se organiza en tres subfases para que ninguna entrega supere 10
+tareas. **El alcance y la numeración T1–T22 no cambian.**
+
+- **A1 — Fundamentos de acceso (T1–T10).**
+- **A2 — Enforcement de acceso y protección de 018 (T11–T19).**
+- **A3 — Retirada del token y operación (T20–T22).**
+
+**Criterio de salida de la fase A completa:** acceso con dos cuentas y roles
+funcionando; 018 protegido por sesión/rol/CSRF; auditoría fail-closed con
+excepción de logout; token sin ninguna vía; documentación operativa y runbook de
+corte listos; suite completa sin regresiones. **RF-7/RF-11 quedan en
+`PENDIENTE E2E`.**
+
+### Subfase A1 — Fundamentos de acceso (T1–T10)
+
+**Objetivo:** fijar baseline, literales contractuales, hash y política de
+contraseñas, configuración/reloj, esquema, repositorio de cuentas,
+aprovisionamiento/restablecimiento y sesiones (alta, validación, rotación y
+limpieza).
+
+**Criterio de salida verificable:** esquema idempotente con sus restricciones
+comprobadas; dos cuentas con exactamente un rol cada una; sesiones creadas,
+validadas, expiradas por inactividad y duración total, rotadas y limpiadas;
+TC-020-001..012 y TC-020-035 en verde.
+
+### T1 — Verificar baseline y estado de Git
+
+- **Objetivo:** fijar el punto de partida real antes de tocar nada.
+- **Cubre:** RNF-10, RNF-13.
+- **Alcance:** `git status`, `git branch -vv`, `git log --oneline -5`;
+  `python -m pytest -q` con `TEST_DATABASE_URL`; registrar recuento exacto
+  PASS/FAIL/skip y compararlo con 392/0/0 (019 T18).
+- **Depende:** nada. **Restricción:** si el recuento difiere, detenerse e
+  informar; no continuar con la fase.
+- **Pruebas:** TC-020-001.
+- **Hecho cuando:** existe la salida de la suite y la comparación escrita en el
+  informe de tarea, con rama y commit anotados.
+
+### T2 — Contenido contractual de acceso
+
+- **Objetivo:** centralizar los literales aprobados de la 020.
+- **Cubre:** RF-3, RF-5, RF-6, RF-19, RF-20, RNF-12, D17.
+- **Alcance:** crear `consultorio/content/access_content.py` con los textos de
+  §7.3 (credenciales, bloqueo, sesión expirada, acceso denegado, error de
+  operación, política de contraseña, etiquetas de formulario y nav) y reflejarlos
+  en `tests/expected_content.py`. Sin lógica.
+- **Depende:** T1. **Restricción:** los literales deben coincidir **textualmente**
+  con la spec; cualquier cambio exige PR de spec.
+- **Pruebas:** TC-020-002.
+- **Hecho cuando:** el test de contenido compara módulo y espejo y pasa sin
+  diferencias.
+
+### T3 — Servicio de contraseñas
+
+- **Objetivo:** hash y política verificables en aislamiento.
+- **Cubre:** RF-20, RNF-1, RNF-11, RNF-15, CL-13.
+- **Alcance:** `services/password_service.py` con `hash_password`,
+  `verify_password` (scrypt n=2**14, r=8, p=1, dklen=32, formato versionado) y
+  `validate_password` (≥12, ≠ usuario, ≠ temporal, no vacía). Sin HTTP.
+- **Depende:** T2. **Restricción:** solo stdlib; no añadir dependencias.
+- **Pruebas:** TC-020-006, TC-020-007.
+- **Hecho cuando:** hashes distintos para la misma contraseña, verificación
+  correcta/incorrecta y los tres rechazos de política pasan.
+
+### T4 — Configuración de sesión, bloqueo y reloj
+
+- **Objetivo:** parámetros validados y reloj inyectable.
+- **Cubre:** RF-5, RF-6, RNF-2, RNF-5, RNF-6, RNF-9, CL-1.
+- **Alcance:** añadir a `config.py` `SESSION_IDLE_SECONDS`,
+  `SESSION_ABSOLUTE_SECONDS`, `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`,
+  `SESSION_COOKIE_SECURE`, `CSRF_SECRET`, `AUDIT_RETENTION_DAYS` con validación
+  (reutilizar helpers); crear `services/access_time.py` con `now_utc()` y
+  `freeze()` para tests; fallar en producción si `Secure=False`.
+- **Depende:** T1. **Restricción:** no eliminar aún `CONSULTORIO_ADMIN_TOKEN`
+  (se hace en T20 para mantener el corte seco en un solo commit lógico).
+- **Pruebas:** tests de config (inválidos, absoluto ≤ idle, producción
+  insegura), TC-020-009, TC-020-010.
+- **Hecho cuando:** valores por defecto correctos, configuraciones inválidas
+  rechazadas y el reloj congelado devuelve el instante fijado.
+
+### T5 — Esquema: cuentas y sesiones
+
+- **Objetivo:** crear `users` y `sessions` de forma idempotente.
+- **Cubre:** RF-4, RF-5, RF-21, RNF-2, CL-3, CL-6.
+- **Alcance:** pasos 5 y 6 de `PG_SCHEMA_STEPS` en `database.py` con el DDL de
+  `plan.md §2.2`, `CHECK` de rol, único `lower(username)`, único `token_hash`,
+  FK a `users`, índices de cuenta y expiración.
+- **Depende:** T1. **Restricción:** no modificar pasos 1..4 ni
+  `appointments`/`automation_events`.
+- **Pruebas:** TC-020-003, TC-020-004, TC-020-005.
+- **Hecho cuando:** ejecutar los pasos dos veces no falla, el rol inválido se
+  rechaza y los duplicados de usuario/hash también.
+
+### T6 — Esquema: intentos y auditoría
+
+- **Objetivo:** crear `login_attempts` y `audit_log` con sus catálogos.
+- **Cubre:** RF-6, RF-14, RF-15, RF-16, RNF-8.
+- **Alcance:** pasos 7, 8 y 9 de `PG_SCHEMA_STEPS`; `CHECK` de `action` y
+  `result`; índices por ventana, ocurrencia, actor y recurso; FK opcional de
+  actor.
+- **Depende:** T5. **Restricción:** el catálogo debe ser exactamente el de
+  `plan.md §2.2`; no añadir acciones «por si acaso».
+- **Pruebas:** TC-020-003, TC-020-004.
+- **Hecho cuando:** la doble ejecución es idempotente y acción/resultado fuera
+  del catálogo son rechazados por PostgreSQL.
+
+### T7 — Repositorio de cuentas
+
+- **Objetivo:** acceso a datos de cuentas sin lógica de negocio.
+- **Cubre:** RF-2, RF-20, RF-21, CL-6.
+- **Alcance:** `persistence/access_repository.py` con `get_by_username`
+  (normalizado), `get_by_id`, `insert_account`, `update_password`,
+  `mark_password_changed`; SQL parametrizado.
+- **Depende:** T5. **Restricción:** sin mensajes, sin códigos HTTP; no exponer
+  `password_hash` fuera del repositorio/servicio.
+- **Pruebas:** test de repositorio (alta, búsqueda por mayúsculas, no
+  encontrado), TC-020-005.
+- **Hecho cuando:** buscar `"  Admin "` encuentra la cuenta `admin` y el hash
+  nunca aparece en la representación pública.
+
+### T8 — Aprovisionamiento y restablecimiento
+
+- **Objetivo:** crear las dos cuentas y resetear sin interfaz web.
+- **Cubre:** RF-2, RF-20, RF-21, RNF-7, D13.
+- **Alcance:** `services/access_service.py` con `provision_account` y
+  `reset_password`: valida rol y política, hashea, marca
+  `must_change_password`, revoca sesiones en reset, audita
+  `account_provisioned`/`password_reset`; idempotencia controlada.
+- **Depende:** T3, T6, T7. **Restricción:** no crear cuentas al arrancar; no
+  registrar contraseñas ni hashes en logs.
+- **Pruebas:** alta de `administrator` y `psychologist`, duplicado rechazado,
+  reset revoca sesiones y prohíbe repetir la temporal, TC-020-004.
+- **Hecho cuando:** dos cuentas quedan con un rol cada una y el reset deja
+  `must_change_password=TRUE` sin sesiones activas.
+
+### T9 — Sesiones: alta y validación
+
+- **Objetivo:** resolver una cookie a una cuenta válida.
+- **Cubre:** RF-2, RF-4, RF-5, RNF-2, RNF-4, RNF-5, CL-1, CL-3, CL-10.
+- **Alcance:** `access_repository` para sesiones (`insert_session`,
+  `find_by_token_hash`, `touch`) y `session_service.create/validate` con
+  SHA-256, inactividad y duración absoluta usando `access_time`.
+- **Depende:** T4, T5, T7. **Restricción:** la cookie nunca se guarda en claro
+  en la BD; una escritura de `last_seen_at` por petición.
+- **Pruebas:** TC-020-008, TC-020-009, TC-020-010, TC-020-011.
+- **Hecho cuando:** a los 30 min sin actividad y a las 8 h con actividad la
+  sesión deja de validar, y el `token_hash` ≠ token de la cookie.
+
+### T10 — Sesiones: rotación, revocación y limpieza
+
+- **Objetivo:** cerrar sesiones de verdad y no acumular basura.
+- **Cubre:** RF-4, RF-20, RNF-4, RNF-5, CL-3, CL-12.
+- **Alcance:** `rotate`, `revoke`, `revoke_all_for_account`,
+  `delete_expired` (expiradas/revocadas > 1 día) en `session_service`; borrado
+  de cookie en el borde web cuando corresponda.
+- **Depende:** T9. **Restricción:** rotar invalida el token anterior en la misma
+  transacción.
+- **Pruebas:** TC-020-011, TC-020-012, TC-020-035.
+- **Hecho cuando:** tras rotar, el token viejo devuelve 401 y la limpieza borra
+  solo las caducadas.
+
+### Subfase A2 — Enforcement de acceso y protección de 018 (T11–T19)
+
+**Objetivo:** activar CSRF, auditoría fail-closed, guard/roles/cabeceras, login
+y bloqueo, `/acceso`, cambio obligatorio, logout/landing y la protección y
+auditoría de las rutas 018.
+
+**Criterio de salida verificable:** 018 accesible solo con sesión, rol y CSRF;
+fail-closed de auditoría en mutaciones comprobado con la excepción de logout;
+auditoría de lectura best-effort verificada (no bloquea); el token ya no autoriza
+en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
+
+### T11 — Servicio CSRF
+
+- **Objetivo:** token por sesión y doble envío firmado para login.
+- **Cubre:** RF-13, RNF-3, CL-1, CL-2, D4.
+- **Alcance:** `services/csrf_service.py` con `new_session_token`,
+  `validate_session_token`, `new_login_token` (nonce + HMAC-SHA256),
+  `validate_login_token`; comparación con `hmac.compare_digest`; secreto
+  obligatorio.
+- **Depende:** T4, T9. **Restricción:** sin `localStorage`; sin secreto por
+  defecto embebido.
+- **Pruebas:** TC-020-019, TC-020-020, TC-020-021 (parte de servicio).
+- **Hecho cuando:** token de otra sesión, firma manipulada y nonce repetido sin
+  cookie son rechazados.
+
+### T12 — Servicio de auditoría y fail-closed
+
+- **Objetivo:** contrato único de auditoría con escritura segura.
+- **Cubre:** RF-14, RF-15, RF-16, RF-22, RNF-7, RNF-8, RNF-9, CL-11, D7.
+- **Alcance:** `services/audit_service.py` con `AuditEntry` (dataclass,
+  `occurred_at` UTC, `reason` de catálogo), `write`, `write_in_transaction`,
+  `write_best_effort`, `query` (límites) y `purge_older_than`; validación de
+  campos obligatorios y rechazo de PII conocida. `write_best_effort` cubre
+  logout **y lecturas internas**: captura el fallo, emite `WARNING` y no propaga
+  (D8 no adoptada).
+- **Depende:** T6. **Restricción:** en acciones mutables `write` propaga el error;
+  nunca «éxito con auditoría perdida». En lecturas, el fallo de auditoría no
+  bloquea la consulta.
+- **Pruebas:** TC-020-029, TC-020-030, TC-020-034, TC-020-043.
+- **Hecho cuando:** un `INSERT` forzado a fallar aborta una mutación, mientras
+  que en una lectura `write_best_effort` deja `WARNING` y devuelve control; la
+  purga solo borra lo anterior a 365 días.
+
+### T13 — Guard interno, roles y cabeceras
+
+- **Objetivo:** una única puerta para toda ruta interna.
+- **Cubre:** RF-1, RF-7, RF-10, RF-11, RF-12, RF-19, RNF-3, RNF-14, CL-1,
+  CL-5, CL-10, D16.
+- **Alcance:** `web/access.py` con `INTERNAL_ROLES`, `current_session`,
+  `require_session`, `login_required`, `protect_internal_blueprint`, `deny`;
+  `after_request` con `no-store` y `no-referrer`; auditoría de denegaciones;
+  política de `next` local.
+- **Depende:** T10, T11, T12. **Restricción:** el guard no consulta la BD
+  directamente; usa `session_service`.
+- **Pruebas:** TC-020-022, TC-020-023, TC-020-024, TC-020-036, TC-020-040.
+- **Hecho cuando:** 401/403/303 salen con las cabeceras y el blueprint de test
+  demuestra que el guard protege rutas tipo agenda sin restringir fechas.
+
+### T14 — Servicio de login y bloqueo
+
+- **Objetivo:** credenciales, ventana de intentos y sesión.
+- **Cubre:** RF-1, RF-2, RF-3, RF-6, RNF-6, CL-7, D5, D6.
+- **Alcance:** `services/login_service.py` con `authenticate`: CSRF de login,
+  conteo en ventana, bloqueo antes de verificar, hash ficticio para usuario
+  inexistente, inserción de intentos, **reinicio del conteo de fallos tras un
+  acceso correcto (D6)**, auditoría y creación de sesión.
+- **Depende:** T8, T10, T12. **Restricción:** mensaje único; bloqueado no inserta
+  filas; **el éxito reinicia el conteo de fallos** contando solo los fallos
+  posteriores al último `success` de la cuenta (D6 aprobada); un intento
+  bloqueado no alarga ni reinicia la ventana.
+- **Pruebas:** TC-020-013, TC-020-014, TC-020-015, TC-020-016, TC-020-017,
+  TC-020-018.
+- **Hecho cuando:** el 6.º intento sigue bloqueado con contraseña correcta, a
+  los 15 min vuelve a permitir y, tras un acceso correcto, los fallos anteriores
+  dejan de contar (TC-020-018).
+
+### T15 — Ruta `/acceso` y formulario
+
+- **Objetivo:** entrada real al sistema.
+- **Cubre:** RF-2, RF-3, RF-13, RF-19, RNF-2, RNF-12, CL-10, D3, D15.
+- **Alcance:** `web/auth.py` GET/POST `/acceso`; `templates/auth/login.html`
+  (etiquetas, `csrf_field`, mensajes, estados); `static/js/auth.js` (evitar
+  doble envío); `Set-Cookie` con `HttpOnly`/`SameSite`/`Secure`.
+- **Depende:** T13, T14. **Restricción:** si ya hay sesión válida → `303
+  /interno`; credenciales malas → 401; bloqueo → 429.
+- **Pruebas:** TC-020-013, TC-020-014, TC-020-019.
+- **Hecho cuando:** login correcto deja cookie y lleva a `/interno`; incorrecto
+  muestra el literal y no crea sesión; el botón no se puede enviar dos veces.
+
+### T16 — Cambio obligatorio de contraseña
+
+- **Objetivo:** bloquear el uso normal hasta cambiar la temporal.
+- **Cubre:** RF-13, RF-20, RNF-4, RNF-15, CL-13, D13.
+- **Alcance:** GET/POST `/cambio-obligatorio`; plantilla con política visible;
+  validación, actualización, rotación de sesión y auditoría; guard que redirige
+  GET y bloquea POST.
+- **Depende:** T15. **Restricción:** no permitir ninguna otra ruta interna con
+  la marca activa salvo `/salir`.
+- **Pruebas:** TC-020-007, TC-020-012, TC-020-023.
+- **Hecho cuando:** con marca, una ruta interna devuelve 303 (GET); tras un
+  cambio válido se accede y el token anterior deja de servir.
+
+### T17 — Cierre de sesión y landing interna
+
+- **Objetivo:** salir de forma segura y tener un destino sin panel.
+- **Cubre:** RF-1, RF-4, RF-12, RF-14, RF-22, CL-12, D15, D18.
+- **Alcance:** POST `/salir` (revocar → cookie `Max-Age=0` → auditoría
+  best-effort) y GET `/interno` (landing mínima con enlaces a 018 y salir);
+  plantillas y navegación.
+- **Depende:** T15. **Restricción:** sin listar pacientes/citas; logout no se
+  bloquea si falla la auditoría.
+- **Pruebas:** TC-020-033, TC-020-036.
+- **Hecho cuando:** tras `/salir` la cookie ya no valida y `/interno` exige
+  sesión.
+
+### T18 — Proteger el blueprint 018
+
+- **Objetivo:** sustituir el token por sesión/rol/CSRF en las rutas existentes.
+- **Cubre:** RF-1, RF-8, RF-9, RF-10, RF-13, RF-18, RF-19, RNF-3, CL-2,
+  CL-5.
+- **Alcance:** `web/admin.py` aplica `protect_internal_blueprint`; elimina la
+  lectura de token en esta tarea (la variable se retira en T20); añade
+  `csrf_token` a los formularios de detalle/cancelar/reprogramar; `admin.js`
+  envía CSRF y maneja 401/403.
+- **Depende:** T13, T17. **Restricción:** conservar literales y reglas de
+  010/018; sin cambios de negocio.
+- **Pruebas:** TC-020-025, TC-020-026, TC-020-027, TC-020-028.
+- **Hecho cuando:** anónimo → 401, `must_change` → 303/403, ambos roles → 200, y
+  los tres flujos de 018 funcionan igual que antes.
+
+### T19 — Auditoría de las acciones 018
+
+- **Objetivo:** atribuir detalle, cancelación y reprogramación.
+- **Cubre:** RF-14, RF-16, RF-18, RF-22, CL-8, CL-11, D9.
+- **Alcance:** `audit_entry` opcional en `update_appointment_status_with_pending_event`;
+  auditoría `appointment_detail` con `write_best_effort` (lectura: si falla el
+  insert → `WARNING` y la página continúa; D8 no adoptada), `appointment_cancel`
+  (misma transacción) y `appointment_reschedule` (`pending` → `success`/`partial`);
+  mapeo de errores a `reason`.
+- **Depende:** T18, T12. **Restricción:** fail-closed **solo** en cancelación y
+  reprogramación (acciones mutables); el detalle es lectura y no se bloquea;
+  cancelación sin auditoría no ocurre; reprogramación no se rediseña.
+- **Pruebas:** TC-020-031, TC-020-032, TC-020-030, TC-020-043.
+- **Hecho cuando:** un fallo de auditoría en cancelación deja la cita sin
+  cancelar, uno en el detalle no impide abrir la cita y deja `WARNING`, y la
+  reprogramación deja rastro `pending` y cierre final.
+
+### Subfase A3 — Retirada del token y operación (T20–T22)
+
+**Objetivo:** eliminar el token compartido sin convivencia, definir retención,
+consulta técnica y mantenimiento, y entregar la documentación operativa con el
+runbook de corte seguro en producción.
+
+**Criterio de salida verificable:** ninguna vía de token activa, incluida la
+variable de entorno; retención y consulta técnica documentadas y probadas;
+runbook de corte (Neon/Render) entregado con el orden obligatorio y la regla de
+no desplegar sin cuentas provisionadas; TC-020-034/035/037/039 en verde.
+
+### T20 — Retirada total del token
+
+- **Objetivo:** eliminar la autenticación anterior sin convivencia.
+- **Cubre:** RF-17, CL-4, D10.
+- **Alcance:** quitar `CONSULTORIO_ADMIN_TOKEN` de `config.py`; eliminar
+  `?token=`, `X-Admin-Token` y `admin_token` de `admin.py`, plantillas, JS y
+  `expected_content`; `WARNING` si la variable sigue definida; ajustar
+  `tests/test_admin_routes.py`.
+- **Depende:** T18. **Restricción:** ninguna rama «modo token» residual; sin
+  fallo de arranque por variable obsoleta.
+- **Pruebas:** TC-020-037, TC-020-038.
+- **Hecho cuando:** buscar `admin_token`/`CONSULTORIO_ADMIN_TOKEN` en el código
+  no devuelve usos activos y definir la variable no habilita nada.
+
+### T21 — Retención, consulta y mantenimiento
+
+- **Objetivo:** cumplir 12 meses y permitir investigación sin pantalla.
+- **Cubre:** RNF-7, RNF-8, RNF-9, D14.
+- **Alcance:** script de purga con `--dry-run` y exigencia de copia previa;
+  script/consulta de solo lectura con filtros y límite; limpieza oportunista de
+  sesiones e intentos; `docs/operaciones/auditoria-020.md`.
+- **Depende:** T12. **Restricción:** sin ruta web ni plantilla de auditoría.
+- **Pruebas:** TC-020-034, TC-020-035, TC-020-039.
+- **Hecho cuando:** `--dry-run` informa sin borrar y la consulta devuelve solo
+  las filas filtradas con tope.
+
+### T22 — Documentación operativa, runbook de corte y verificación de secretos
+
+- **Objetivo:** dejar operable el aprovisionamiento y el corte en producción sin
+  filtrar datos.
+- **Cubre:** RF-20, RNF-7, RNF-11, D10, D17.
+- **Alcance:** `docs/operaciones/acceso-020.md` con creación de las dos cuentas,
+  reset, entrega de temporales por canal seguro, marcadores sin valores reales,
+  **runbook de corte seguro en producción (Neon/Render)** con el orden
+  obligatorio —migraciones → aprovisionar cuentas → desplegar acceso por sesión
+  → verificar login de ambos roles y que el token ya no autoriza → retirar
+  `CONSULTORIO_ADMIN_TOKEN` del entorno— y la regla bloqueante de no desplegar
+  sin las cuentas provisionadas; referencia a las tablas nuevas en
+  `postgresql.md`; revisión de que no haya secretos en el repo.
+- **Depende:** T8, T21. **Restricción:** sin contraseñas reales ni hashes en
+  documentación, tests o commits.
+- **Pruebas:** TC-020-039, TC-020-042 (parte).
+- **Hecho cuando:** una persona puede provisionar/resetear siguiendo el
+  documento, el runbook contiene los cinco pasos en orden y la advertencia
+  bloqueante, y una búsqueda de secretos no encuentra valores.
+
+---
+
+## Fase B — Integración con la agenda 011/012 (T23–T25) — **BLOQUEADA**
+
+> **No ejecutar hasta que 011/012 estén aprobadas, planificadas, implementadas
+> y sus specs reconciliadas con la 020.** Estas tareas no implementan la agenda:
+> solo conectan rutas existentes al guard y verifican RF-7/RF-11.
+
+**Criterio de salida de la fase:** las rutas de agenda de 011/012 usan el guard,
+auditan `agenda_view`, respetan la matriz de roles y no añaden restricciones de
+fecha; RF-7/RF-11 pasan de `PENDIENTE E2E` a verificados.
+
+### T23 — Aplicar el guard a las rutas de agenda
+
+- **Objetivo:** que toda consulta de agenda exija sesión y rol interno.
+- **Cubre:** RF-1, RF-7, RNF-14, D12.
+- **Alcance:** registrar `protect_internal_blueprint(bp, audit_action='agenda_view')`
+  en el/los blueprint(s) de 011/012; ajustar navegación; retirar cualquier
+  acceso sin sesión.
+- **Depende:** 011/012 implementadas; T13. **Restricción:** no modificar la
+  lógica de agenda ni sus plantillas de datos.
+- **Pruebas:** matriz rol × ruta de agenda (anónimo 401, sin marca 200,
+  `must_change` 303, ambos roles 200).
+- **Hecho cuando:** ninguna ruta de agenda responde 200 sin sesión y ambas
+  cuentas acceden.
+
+### T24 — Auditar `agenda_view` y verificar RF-11
+
+- **Objetivo:** dejar rastro de consulta y demostrar que no hay restricción
+  nueva por fecha.
+- **Cubre:** RF-11, RF-14, RNF-9, CL-9.
+- **Alcance:** auditoría de apertura de agenda con `resource_type=None`;
+  pruebas con fecha pasada, hoy y futura lejana; verificación de que no se
+  añaden filtros de fecha no aprobados. La auditoría de `agenda_view` es
+  **best-effort** (D8 no adoptada): un fallo del insert registra `WARNING` y no
+  bloquea la consulta.
+- **Depende:** T23. **Restricción:** no inventar reglas de fecha; si 011/012 no
+  las definen, no se añaden; las lecturas no son fail-closed.
+- **Pruebas:** TC-020-040 ampliado a E2E, TC-020-029, TC-020-043.
+- **Hecho cuando:** las tres fechas se consultan igual, cada apertura deja una
+  fila de auditoría sin PII y un fallo de auditoría no impide abrir la agenda
+  (queda `WARNING`).
+
+### T25 — Matriz completa rol × ruta con agenda
+
+- **Objetivo:** cierre de autorización end-to-end.
+- **Cubre:** RF-7, RF-8, RF-9, RF-10, RF-11, RF-12, RNF-10, RNF-13, CL-5.
+- **Alcance:** extender `test_authorization_matrix.py` a agenda + 018; incluir
+  CSRF y sesión expirada; actualizar §15 del plan con resultados reales.
+- **Depende:** T24. **Restricción:** sin huecos ni `skip`.
+- **Pruebas:** TC-020-025 completo, TC-020-038.
+- **Hecho cuando:** la matriz completa pasa y la trazabilidad RF-7/RF-11 queda
+  marcada como verificada.
+
+---
+
+## Fase C — Cierre (T26–T28)
+
+**Criterio de salida:** informe QA con PASS/FAIL, evidencias y solicitud de
+aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se declara.
+
+### T26 — QA funcional y regresión completa
+
+- **Objetivo:** validar todo lo construido sin autoaprobarse.
+- **Cubre:** RF-18, RNF-10, RNF-13, RNF-14.
+- **Alcance:** ejecutar suite completa y tests de la HU; probar manualmente
+  login, bloqueo, cambio obligatorio, 018 y logout; revisar regresiones de
+  004/005/006/010/017/018/019; registrar PASS/FAIL y pendientes.
+- **Depende:** Fase A (y B si está disponible). **Restricción:** no declarar
+  PASS por inspección de código.
+- **Pruebas:** TC-020-041, TC-020-042.
+- **Hecho cuando:** existe el informe con recuento real, casos ejecutados y
+  lista de pendientes.
+
+### T27 — Demo y evidencias visuales
+
+- **Objetivo:** dejar prueba visible del comportamiento.
+- **Cubre:** RNF-12, RNF-13.
+- **Alcance:** servidor en marcha; capturas de login, error, bloqueo, cambio,
+  `/interno`, detalle 018, 403 por rol y 401; guardar en
+  `docs/evidencias/hu-020/` con checkbox.
+- **Depende:** T26. **Restricción:** capturas con datos ficticios; sin PII real;
+  DevTools para anchos < 500 px.
+- **Hecho cuando:** las capturas existen y coinciden con los estados reales del
+  backend.
+
+### T28 — Trazabilidad final y solicitud de aceptación
+
+- **Objetivo:** cerrar el ciclo documental sin marcar nada que no esté probado.
+- **Cubre:** RNF-13 (trazabilidad de todos los RF/RNF/CL).
+- **Alcance:** revisar cadena RF → plan → tarea → test → evidencia → commit;
+  actualizar estado de RF-7/RF-11; redactar solicitud de aceptación indicando
+  si es parcial (sin 011/012) o completa.
+- **Depende:** T26, T27. **Restricción:** no aprobar en nombre de la usuaria.
+- **Pruebas:** revisión documental.
+- **Hecho cuando:** cada RF tiene evidencia o estado `PENDIENTE`, y la solicitud
+  de aceptación está emitida con su alcance explícito.
+
+---
+
+## Resumen
+
+| Fase | Tareas | Estado |
+|---|---|---|
+| A1 — Fundamentos de acceso | T1–T10 | Autorizada, pendiente de ejecución |
+| A2 — Enforcement de acceso y protección 018 | T11–T19 | Autorizada, pendiente de ejecución; depende de A1 |
+| A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
+| B — Agenda 011/012 | T23–T25 | **Bloqueada** |
+| C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
+
+- **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; ninguna está
+  completada ni marcada como tal.
+- Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
+  ≤10 tareas).
+- **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación
+  E2E pendiente (T23–T25).
+- **Runbook de corte:** entregable de T22; no se despliega 020 sin las cuentas
+  provisionadas en la base real.
+- **Decisiones:** **D6 aprobada** (el éxito reinicia el conteo de fallos) y
+  **D8 no adoptada** (se mantiene el alcance de la spec: fail-closed solo en
+  acciones mutables, RF-22; lecturas con auditoría best-effort y `WARNING`,
+  TC-020-043). Ninguna decisión queda pendiente ni bloquea T12/T13/T14.
+

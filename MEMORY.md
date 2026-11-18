@@ -997,21 +997,27 @@ aporte.
   referencias en código.
 
 ## Decisiones 2026-11-18 (acceso/roles y cierre 3.3)
-- Aprobado iniciar la spec **020** (`specs/020_acceso-por-roles/spec.md`, **borrador**):
-  19 RF, 13 RNF, 12 CL y 13 dudas abiertas (Q-1..Q-13). **No aprobada**; sin plan ni tareas.
-- **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
-  elaborar/aprobar la 020. No modificar antes.
-- **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
 - **Spec 020 APROBADA (2026-11-18)**: `specs/020_acceso-por-roles/spec.md`, **22 RF,
   15 RNF y 13 CL**, sin dudas abiertas. Incluye Q-1..Q-13 y los dos ajustes finales:
   el **cierre de sesión siempre se completa** aunque falle la auditoría (excepción a
   RF-22) y **RNF-15** (contraseña de ≥12 caracteres, distinta del usuario y de la
   inicial/temporal; cambio obligatorio también tras restablecimiento manual). Textos
-  contractuales aprobados. **Sin plan ni tareas: la planificación no está autorizada.**
+  contractuales aprobados.
+- **Plan y tareas 020 APROBADOS (2026-11-18)**: `plan.md` y `tasks.md` autorizados;
+  **D6 aprobada** (el login correcto reinicia el conteo de fallos) y **D8 no adoptada**
+  (fail-closed solo en mutaciones; lecturas `agenda_view`/`appointment_detail` con
+  auditoría best-effort y `WARNING`, `TC-020-043`). Fase A dividida en **A1 (T1–T10)**,
+  **A2 (T11–T19)** y **A3 (T20–T22)**; **Fase B (T23–T25) bloqueada** por 011/012;
+  cierre parcial al terminar A. Runbook de corte en producción en `plan.md §9.4`.
+  **Nada implementado**; siguiente paso T1 (baseline real de la suite).
+- **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
+  la 020. No modificar antes.
+- **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
 - **Producción (2026-11-18)**: la usuaria **no restaurará n8n en Render**; solo se
   mantendrán los despliegues de la app actualizados. Las notificaciones en producción
-  quedan deshabilitadas (eventos `skipped`) y la gestión admin seguirá sin token hasta
-  que la 020 sustituya el acceso.
+  quedan deshabilitadas (eventos `skipped`). Para conservar la gestión admin, la
+  usuaria añadirá `CONSULTORIO_ADMIN_TOKEN` como variable de entorno en Render
+  (acción manual pendiente); la 020 retirará ese acceso al desplegarse.
 - **3.3**: verificado que no quedan ficheros `.db` en el repo. **018 T6** sigue parcial
   hasta la E2E con n8n local (restauración en curso). `chore/proyecto-docs`: **rescate
   selectivo ejecutado** — `6eec6af` (skill sdd) y `bd5313a` (.opencode) sobre `main`;
