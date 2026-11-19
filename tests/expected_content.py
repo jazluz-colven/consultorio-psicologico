@@ -465,3 +465,55 @@ ADMIN_LABEL_SUMMARY = "Resumen de la cita"
 ADMIN_LABEL_PATIENT = "Paciente"
 
 ADMIN_LABEL_STATUS = "Estado"
+
+# --- HU-020: Acceso interno con usuarios, sesión y roles (espejo único de la spec 020) ---
+# «Textos contractuales aprobados (2026-11-18)»: tabla base (Q-13) y tabla
+# complementaria. Los literales son contractuales; cambiarlos exige PR de spec.
+
+ACCESS_PAGE_TITLE = "Acceso al consultorio"
+
+ACCESS_LABEL_USERNAME = "Usuario"
+
+ACCESS_LABEL_PASSWORD = "Contraseña"
+
+ACCESS_LOGIN_BUTTON = "Iniciar sesión"
+
+ACCESS_LOGOUT_BUTTON = "Cerrar sesión"
+
+ACCESS_INVALID_CREDENTIALS = "Usuario o contraseña incorrectos."
+
+ACCESS_SESSION_EXPIRED = "Tu sesión expiró. Inicia sesión de nuevo."
+
+ACCESS_ACCOUNT_LOCKED = "Demasiados intentos. Inténtalo de nuevo más tarde."
+
+ACCESS_DENIED = "No tienes acceso a esta sección."
+
+ACCESS_PASSWORD_CHANGE_TITLE = "Cambio obligatorio de contraseña"
+
+ACCESS_PASSWORD_CHANGE_NOTICE = (
+    "Por seguridad, debes cambiar la contraseña inicial antes de continuar."
+)
+
+ACCESS_LABEL_CURRENT_PASSWORD = "Contraseña actual"
+
+ACCESS_LABEL_NEW_PASSWORD = "Nueva contraseña"
+
+ACCESS_LABEL_REPEAT_PASSWORD = "Repite la nueva contraseña"
+
+ACCESS_PASSWORD_CHANGE_BUTTON = "Cambiar contraseña"
+
+ACCESS_PASSWORD_MISMATCH = "Las contraseñas no coinciden."
+
+ACCESS_PASSWORD_SAME_AS_INITIAL = (
+    "La nueva contraseña debe ser distinta de la inicial."
+)
+
+ACCESS_PASSWORD_TOO_SHORT = (
+    "La nueva contraseña debe tener al menos 12 caracteres."
+)
+
+ACCESS_PASSWORD_SAME_AS_USERNAME = (
+    "La nueva contraseña no puede ser igual al usuario."
+)
+
+ACCESS_OPERATION_FAILED = "No pudimos completar la operación. Inténtalo de nuevo."
