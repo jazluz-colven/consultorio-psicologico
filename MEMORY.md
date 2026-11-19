@@ -1009,7 +1009,8 @@ aporte.
   auditoría best-effort y `WARNING`, `TC-020-043`). Fase A dividida en **A1 (T1–T10)**,
   **A2 (T11–T19)** y **A3 (T20–T22)**; **Fase B (T23–T25) bloqueada** por 011/012;
   cierre parcial al terminar A. Runbook de corte en producción en `plan.md §9.4`.
-  **Nada implementado**; siguiente paso T1 (baseline real de la suite).
+  **T1 PASS (2026-11-18)**: baseline real **392/0/0**, evidencia
+  `docs/evidencias/hu-020/t1-baseline.md`; **T2 (contenido contractual) en curso**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
