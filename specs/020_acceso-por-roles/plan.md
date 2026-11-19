@@ -362,15 +362,31 @@ CREATE INDEX IF NOT EXISTS audit_log_occurred_idx
 
 ### 3.2 Política de contraseñas (`validate_password`)
 
-| Regla | Implementación | Mensaje (literal en `access_content.py`) |
-|---|---|---|
-| Longitud mínima 12 | `len(password) >= 12` | `La contraseña debe tener al menos 12 caracteres.` |
-| Distinta del usuario | `password.lower() != username.lower()` | `La contraseña no puede ser igual al usuario.` |
-| Distinta de la inicial/temporal | `verify(password, previous_hash)` debe fallar | `La contraseña no puede ser la temporal.` |
-| No vacía / sin solo espacios | `password.strip() != ""` | `La contraseña no puede estar vacía.` |
+`validate_password` no devuelve textos: devuelve incumplimientos como **códigos
+estables**. La capa web los traduce con `access_content`.
+
+| Regla | Comprobación | Código estable | Constante en `access_content.py` |
+|---|---|---|---|
+| Longitud mínima 12 | `len(password) >= 12` | `too_short` | `ACCESS_PASSWORD_TOO_SHORT` |
+| Distinta del usuario | `password.lower() != username.lower()` | `same_as_username` | `ACCESS_PASSWORD_SAME_AS_USERNAME` |
+| Distinta de la inicial/temporal | `verify_password(password, previous_hash)` debe devolver `False` | `same_as_initial` | `ACCESS_PASSWORD_SAME_AS_INITIAL` |
+
+**Contrato de `validate_password`:**
+
+- Devuelve `list[str]` con los **códigos estables** de todos los incumplimientos
+  aplicables, en este orden: `too_short`, `same_as_username`,
+  `same_as_initial`. Lista vacía = contraseña válida.
+- Una contraseña vacía o compuesta solo por espacios incumple la longitud
+  mínima y se representa con el código `too_short`; **no se crea un literal
+  nuevo** ni una regla adicional.
+
+> **Fuente de verdad de los literales:** la Spec 020 (`specs/020_acceso-por-roles/spec.md`,
+> tabla de textos contractuales aprobada 2026-11-18). Este plan no duplica el
+> texto como contrato: referencia la constante de `access_content.py`, cuyo
+> espejo es `tests/expected_content.py`.
 
 - Se validan **todas** las reglas y se devuelven todos los incumplimientos
-  visibles a la vez; el servicio devuelve una lista de códigos y la capa web los
+  visibles a la vez; el servicio devuelve la lista de códigos y la capa web los
   traduce con `access_content`.
 - No se impone composición (mayúsculas/símbolos) porque la spec no lo pide;
   añadirlo sería una regla no aprobada.
