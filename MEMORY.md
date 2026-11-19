@@ -1012,8 +1012,10 @@ aporte.
   **T1 PASS (2026-11-18)**: baseline real **392/0/0**; **T2 PASS (2026-11-19)**:
   20 literales contractuales + espejo, suite **394/0/0**; **T3 PASS**: scrypt +
   política por códigos (`too_short`, `same_as_username`, `same_as_initial`),
-  suite **426/0/0**. Evidencias en `docs/evidencias/hu-020/`; **T4 (configuración
-  de sesión, bloqueo y reloj) siguiente**.
+  suite **426/0/0**; **T4 PASS**: configuración validada (idle 1800, absoluta
+  28800 > idle, 5 intentos/900 s, Secure en producción, retención 365) y reloj
+  UTC `now_utc()`/`freeze()`, suite **483/0/0**. Evidencias en
+  `docs/evidencias/hu-020/`; **T5 (esquema de cuentas y sesiones) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

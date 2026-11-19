@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 en ejecución. T1–T3 completadas; resto pendiente.**
+> **Estado: autorizadas — A1 en ejecución. T1–T4 completadas; resto pendiente.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -104,6 +104,9 @@ TC-020-001..012 y TC-020-035 en verde.
   insegura), TC-020-009, TC-020-010.
 - **Hecho cuando:** valores por defecto correctos, configuraciones inválidas
   rechazadas y el reloj congelado devuelve el instante fijado.
+- **Estado:** COMPLETADA — PASS (2026-11-19; 483/0/0). Evidencia:
+  `docs/evidencias/hu-020/t4-config-time.md`. TC-020-009/010 completos se
+  verifican en T9.
 
 ### T5 — Esquema: cuentas y sesiones
 
@@ -494,14 +497,14 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| A1 — Fundamentos de acceso | T1–T10 | En ejecución — T1–T3 PASS; T4 siguiente |
+| A1 — Fundamentos de acceso | T1–T10 | En ejecución — T1–T4 PASS; T5 siguiente |
 | A2 — Enforcement de acceso y protección 018 | T11–T19 | Autorizada, pendiente de ejecución; depende de A1 |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
 
-- **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; **T1–T3 completadas**
-  (PASS; T1 392/0/0, T2 394/0/0, T3 426/0/0) y el resto pendiente.
+- **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; **T1–T4 completadas**
+  (PASS; T1 392/0/0, T2 394/0/0, T3 426/0/0, T4 483/0/0) y el resto pendiente.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación
