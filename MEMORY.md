@@ -1021,8 +1021,11 @@ aporte.
   índices), suite **494/0/0**; **T7 PASS**: repositorio de cuentas
   (`get_by_username` normalizado, `get_by_id`, alta, actualización de hash,
   `mark_password_changed`, hash fuera de `repr`), 13 tests nuevos, suite
-  **507/0/0**. Evidencias en `docs/evidencias/hu-020/`; **T8
-  (aprovisionamiento y restablecimiento) siguiente**.
+  **507/0/0**; **T8 PASS (2026-11-20)**: `access_service.provision_account` y
+  `reset_password` (rol exacto, política, scrypt, `must_change_password`,
+  revocación de sesiones, auditoría transaccional y fail-closed), 14 tests
+  nuevos, suite **521/0/0**. Evidencias en `docs/evidencias/hu-020/`; **T9
+  (sesiones: alta y validación) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

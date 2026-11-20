@@ -102,6 +102,20 @@ def _scope(resource: DatabaseResource, *, write: bool) -> Iterator[Any]:
             database.close_request()
 
 
+@contextmanager
+def transaction_scope(resource: DatabaseResource) -> Iterator[Any]:
+    """Yield a write connection in a single commit-or-rollback transaction.
+
+    T8 services compose several repository helpers (account insert/update,
+    session revocation and audit insert) into one atomic operation without
+    knowing about ``Database``/``DatabaseTarget``. The supplied ``Database`` is
+    left open for its owner; a temporary instance created from a
+    ``DatabaseTarget`` is closed on every exit path, exactly like ``_scope``.
+    """
+    with _scope(resource, write=True) as connection:
+        yield connection
+
+
 def _run(
     connection: Any,
     query: str,
@@ -149,6 +163,38 @@ def get_by_id(account_id: int, database: DatabaseResource) -> Account | None:
         return _fetch_account(connection, account_id)
 
 
+def insert_account_in_transaction(
+    connection: Any,
+    username: str,
+    role: str,
+    password_hash: str,
+    *,
+    must_change_password: bool = True,
+) -> Account:
+    """Insert an account on an existing connection/transaction.
+
+    ``username`` is normalized before the insert and ``password_changed_at``
+    stays ``NULL``. Uniqueness and role-catalogue errors from PostgreSQL are
+    **not** translated: they propagate unchanged so the caller can decide
+    whether to map them (T8) or let them surface (T7).
+    """
+    normalized = normalize_username(username)
+    row = _run(
+        connection,
+        """
+        INSERT INTO users (
+            username, role, password_hash, must_change_password
+        ) VALUES (%s, %s, %s, %s)
+        RETURNING id
+        """,
+        (normalized, role, password_hash, must_change_password),
+    ).fetchone()
+    created = _fetch_account(connection, int(row["id"]))
+    if created is None:  # pragma: no cover - defensive
+        raise RuntimeError("Account inserted but not found.")
+    return created
+
+
 def insert_account(
     username: str,
     role: str,
@@ -159,27 +205,54 @@ def insert_account(
 ) -> Account:
     """Insert an account and return it with its generated id and timestamps.
 
-    ``username`` is normalized before the insert; ``password_changed_at`` stays
-    ``NULL``. Uniqueness and role-catalogue errors from PostgreSQL are **not**
-    translated: they propagate unchanged to the caller.
+    Thin T7 wrapper over ``insert_account_in_transaction``: it owns the
+    transaction so the observable contract (normalized username, ``NULL``
+    ``password_changed_at``, untranslated PostgreSQL errors) is unchanged.
     """
-    normalized = normalize_username(username)
-    with _scope(database, write=True) as connection:
-        row = _run(
+    with transaction_scope(database) as connection:
+        return insert_account_in_transaction(
             connection,
-            """
-            INSERT INTO users (
-                username, role, password_hash, must_change_password
-            ) VALUES (%s, %s, %s, %s)
-            RETURNING id
-            """,
-            (normalized, role, password_hash, must_change_password),
-        ).fetchone()
-        account_id = int(row["id"])
-        created = _fetch_account(connection, account_id)
-    if created is None:  # pragma: no cover - defensive
-        raise RuntimeError("Account inserted but not found.")
-    return created
+            username,
+            role,
+            password_hash,
+            must_change_password=must_change_password,
+        )
+
+
+def update_password_in_transaction(
+    connection: Any,
+    account_id: int,
+    password_hash: str,
+    *,
+    must_change_password: bool,
+    password_changed_at: datetime | None,
+) -> Account | None:
+    """Replace the password state on an existing connection/transaction.
+
+    Returns the updated account, or ``None`` when the id does not exist. A
+    ``rowcount`` of zero returns ``None`` **without** rolling back explicitly:
+    the surrounding ``transaction_scope`` decides the transaction outcome.
+    """
+    cursor = _run(
+        connection,
+        """
+        UPDATE users
+           SET password_hash = %s,
+               must_change_password = %s,
+               password_changed_at = %s,
+               updated_at = now()
+         WHERE id = %s
+        """,
+        (
+            password_hash,
+            must_change_password,
+            password_changed_at,
+            account_id,
+        ),
+    )
+    if cursor.rowcount == 0:
+        return None
+    return _fetch_account(connection, account_id)
 
 
 def update_password(
@@ -197,29 +270,14 @@ def update_password(
     ``password_changed_at=None``; the successful change (T16) uses
     ``mark_password_changed``.
     """
-    with _scope(database, write=True) as connection:
-        cursor = _run(
+    with transaction_scope(database) as connection:
+        return update_password_in_transaction(
             connection,
-            """
-            UPDATE users
-               SET password_hash = %s,
-                   must_change_password = %s,
-                   password_changed_at = %s,
-                   updated_at = now()
-             WHERE id = %s
-            """,
-            (
-                password_hash,
-                must_change_password,
-                password_changed_at,
-                account_id,
-            ),
+            account_id,
+            password_hash,
+            must_change_password=must_change_password,
+            password_changed_at=password_changed_at,
         )
-        if cursor.rowcount == 0:
-            connection.rollback()
-            return None
-        updated = _fetch_account(connection, account_id)
-    return updated
 
 
 def mark_password_changed(
@@ -242,3 +300,65 @@ def mark_password_changed(
         must_change_password=False,
         password_changed_at=changed_at,
     )
+
+
+def revoke_all_sessions_in_transaction(
+    connection: Any, account_id: int
+) -> int:
+    """Revoke every active session of ``account_id`` on the given connection.
+
+    Only rows with ``revoked_at IS NULL`` are touched, so revoking is
+    idempotent and never rewrites an earlier revocation instant. Returns the
+    number of sessions actually revoked (plan D13; T8 manual reset).
+    """
+    cursor = _run(
+        connection,
+        """
+        UPDATE sessions
+           SET revoked_at = now()
+         WHERE account_id = %s
+           AND revoked_at IS NULL
+        """,
+        (account_id,),
+    )
+    return int(cursor.rowcount)
+
+
+def insert_audit(
+    connection: Any,
+    *,
+    actor_account_id: int | None,
+    actor_username: str,
+    action: str,
+    result: str,
+    reason: str | None = None,
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+) -> int:
+    """Insert one audit row on the given connection and return its id.
+
+    ``occurred_at`` uses the database default ``now()``. The action/result
+    catalogues are enforced by PostgreSQL ``CHECK`` constraints, not here, so
+    an unsupported value fails the transaction instead of being silently
+    accepted. No password, hash or clinical data is part of this contract.
+    """
+    row = _run(
+        connection,
+        """
+        INSERT INTO audit_log (
+            actor_account_id, actor_username, action, result,
+            resource_type, resource_id, reason
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            actor_account_id,
+            actor_username,
+            action,
+            result,
+            resource_type,
+            resource_id,
+            reason,
+        ),
+    ).fetchone()
+    return int(row["id"])
