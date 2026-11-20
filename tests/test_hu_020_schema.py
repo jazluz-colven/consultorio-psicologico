@@ -3,7 +3,7 @@
 Covers:
 * TC-020-003 — steps 5 and 6 are additive/idempotent: running the bootstrap a
   second time over existing data keeps the rows and does not duplicate the
-  ``schema_migrations`` markers (versions ``[1..6]``).
+  ``schema_migrations`` markers (final schema versions ``[1..9]``).
 * TC-020-004 (T5 part) — ``users_role_check`` rejects any role outside
   ``administrator``/``psychologist`` and accepts both approved roles.
 * TC-020-005 — ``users_username_lower_key`` rejects case-only duplicates,
@@ -27,6 +27,8 @@ EXPECTED_TABLES = {
     "schema_migrations",
     "users",
     "sessions",
+    "login_attempts",
+    "audit_log",
 }
 EXPECTED_INDEXES = {
     "appointments_pkey",
@@ -40,8 +42,15 @@ EXPECTED_INDEXES = {
     "sessions_token_hash_key",
     "sessions_account_idx",
     "sessions_absolute_expires_idx",
+    # Final schema (steps 7, 8 and 9, owned by T6).
+    "login_attempts_pkey",
+    "login_attempts_window_idx",
+    "audit_log_pkey",
+    "audit_log_occurred_idx",
+    "audit_log_actor_idx",
+    "audit_log_resource_idx",
 }
-EXPECTED_MIGRATION_VERSIONS = [1, 2, 3, 4, 5, 6]
+EXPECTED_MIGRATION_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +198,7 @@ def test_tc_020_003_double_run_is_idempotent_and_preserves_rows(
     assert indexes_before == EXPECTED_INDEXES
 
     # A fresh instance resets the ready flag, so the whole batch really runs
-    # again (steps 1..6, all IF NOT EXISTS).
+    # again (steps 1..9, all IF NOT EXISTS).
     second = Database(pg_target)
     second.ensure_schema()
 

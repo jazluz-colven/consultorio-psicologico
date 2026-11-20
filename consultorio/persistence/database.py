@@ -122,6 +122,60 @@ CREATE INDEX IF NOT EXISTS sessions_absolute_expires_idx
     ON sessions (absolute_expires_at)
 """
 
+# Step 7: login attempts. ``account_id`` is nullable and optional because a
+# failed attempt for an unknown username leaves no account to reference; the
+# index on ``(lower(username), attempted_at)`` supports the sliding window
+# (RF-6).
+PG_LOGIN_ATTEMPTS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id          BIGSERIAL PRIMARY KEY,
+    username    TEXT        NOT NULL,
+    account_id  BIGINT      REFERENCES users(id),
+    attempted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    success     BOOLEAN     NOT NULL
+);
+CREATE INDEX IF NOT EXISTS login_attempts_window_idx
+    ON login_attempts (lower(username), attempted_at)
+"""
+
+# Step 8: audit log. ``actor_username`` stays NOT NULL so the trail survives an
+# account deletion while ``actor_account_id`` is an optional FK (D7). The two
+# CHECKs close the action/result catalogues (plan §2.2, RF-14/RF-15/RF-16).
+PG_AUDIT_LOG_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS audit_log (
+    id               BIGSERIAL PRIMARY KEY,
+    occurred_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor_account_id BIGINT      REFERENCES users(id),
+    actor_username   TEXT        NOT NULL,
+    action           TEXT        NOT NULL,
+    result           TEXT        NOT NULL,
+    resource_type    TEXT,
+    resource_id      TEXT,
+    reason           TEXT,
+    CONSTRAINT audit_log_action_check CHECK (action IN (
+        'login','logout','password_change','account_provisioned',
+        'password_reset','agenda_view','appointment_detail',
+        'appointment_cancel','appointment_reschedule','access_denied'
+    )),
+    CONSTRAINT audit_log_result_check CHECK (result IN (
+        'success','denied','failure','partial','pending'
+    ))
+);
+CREATE INDEX IF NOT EXISTS audit_log_occurred_idx
+    ON audit_log (occurred_at);
+CREATE INDEX IF NOT EXISTS audit_log_actor_idx
+    ON audit_log (actor_account_id, occurred_at);
+CREATE INDEX IF NOT EXISTS audit_log_resource_idx
+    ON audit_log (resource_type, resource_id)
+"""
+
+# Step 9: idempotent purge index for audit retention (RNF-8). It repeats the
+# step-8 index so the step stays independently replayable.
+PG_AUDIT_LOG_PURGE_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS audit_log_occurred_idx
+    ON audit_log (occurred_at)
+"""
+
 PG_ADVISORY_LOCK_ID = 719019
 
 # Ordered, additive and idempotent schema steps. The version is stored in
@@ -133,6 +187,9 @@ PG_SCHEMA_STEPS: tuple[tuple[int, str], ...] = (
     (4, PG_PARTIAL_INDEX_SQL),
     (5, PG_USERS_TABLE_SQL),
     (6, PG_SESSIONS_TABLE_SQL),
+    (7, PG_LOGIN_ATTEMPTS_TABLE_SQL),
+    (8, PG_AUDIT_LOG_TABLE_SQL),
+    (9, PG_AUDIT_LOG_PURGE_INDEX_SQL),
 )
 
 
