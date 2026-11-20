@@ -23,15 +23,28 @@ import pytest
 from consultorio.persistence.database import Database, DatabaseTarget
 
 PARTIAL_INDEX_NAME = "ux_appointments_slot_open"
-EXPECTED_TABLES = {"appointments", "automation_events", "schema_migrations"}
+EXPECTED_TABLES = {
+    "appointments",
+    "automation_events",
+    "schema_migrations",
+    "users",
+    "sessions",
+}
 EXPECTED_INDEXES = {
     "appointments_pkey",
     "automation_events_event_id_key",
     "automation_events_pkey",
     "schema_migrations_pkey",
     PARTIAL_INDEX_NAME,
+    # Spec 020, plan §2.2 (steps 5 and 6).
+    "users_pkey",
+    "users_username_lower_key",
+    "sessions_pkey",
+    "sessions_token_hash_key",
+    "sessions_account_idx",
+    "sessions_absolute_expires_idx",
 }
-EXPECTED_MIGRATION_VERSIONS = [1, 2, 3, 4]
+EXPECTED_MIGRATION_VERSIONS = [1, 2, 3, 4, 5, 6]
 
 
 # ---------------------------------------------------------------------------
@@ -330,9 +343,9 @@ def test_tc_019_018_reapply_over_data_preserves_rows_and_integrity(
     # Real additive migration over populated data (RF-26/CL-5). The approved
     # DDL is a tuple of idempotent steps, so appending a NEW step and running
     # the bootstrap again is exactly what a future additive change does. The
-    # monkeypatch only touches the test process; production keeps four steps.
+    # monkeypatch only touches the test process; production keeps six steps.
     additive_steps = database_module.PG_SCHEMA_STEPS + (
-        (5, "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS notes TEXT"),
+        (7, "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS notes TEXT"),
     )
     monkeypatch.setattr(database_module, "PG_SCHEMA_STEPS", additive_steps)
 
@@ -353,7 +366,7 @@ def test_tc_019_018_reapply_over_data_preserves_rows_and_integrity(
     assert appointment["notes"] is None
     assert event["event_id"] == "evt-preserved"
     assert event["appointment_id"] == appointment_id
-    assert _migration_versions(url, schema) == EXPECTED_MIGRATION_VERSIONS + [5]
+    assert _migration_versions(url, schema) == EXPECTED_MIGRATION_VERSIONS + [7]
     assert "notes" in _columns(url, schema, "appointments")
 
     # Integrity survives the reapplication and the additive change: no
@@ -371,7 +384,7 @@ def test_tc_019_018_reapply_over_data_preserves_rows_and_integrity(
     # duplicated markers and the data is intact.
     third = Database(pg_target)
     third.ensure_schema()
-    assert _migration_versions(url, schema) == EXPECTED_MIGRATION_VERSIONS + [5]
+    assert _migration_versions(url, schema) == EXPECTED_MIGRATION_VERSIONS + [7]
     assert _count(url, schema, "appointments") == 1
     assert _count(url, schema, "automation_events") == 1
     with third.connection() as connection:

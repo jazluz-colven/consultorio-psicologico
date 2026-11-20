@@ -82,6 +82,46 @@ CREATE UNIQUE INDEX IF NOT EXISTS {PARTIAL_INDEX_NAME}
     WHERE status <> 'cancelled'
 """
 
+# Spec 020, plan §2.2. Step 5: accounts. ``role`` is a closed catalogue so a
+# row can never have zero roles or more than one (RF-21); the unique index on
+# ``lower(username)`` rejects case-only duplicates (RF-2/CL-6).
+PG_USERS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id                   BIGSERIAL PRIMARY KEY,
+    username             TEXT        NOT NULL,
+    role                 TEXT        NOT NULL,
+    password_hash        TEXT        NOT NULL,
+    must_change_password BOOLEAN     NOT NULL DEFAULT TRUE,
+    password_changed_at  TIMESTAMPTZ,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT users_role_check
+        CHECK (role IN ('administrator', 'psychologist'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_key
+    ON users (lower(username))
+"""
+
+# Step 6: opaque server-side sessions. Only the token hash is stored (RF-4),
+# the FK keeps every session tied to an existing account (RF-5) and the two
+# indexes cover account lookups and absolute-expiry cleanup (RNF-2).
+PG_SESSIONS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id                  BIGSERIAL PRIMARY KEY,
+    token_hash          TEXT        NOT NULL UNIQUE,
+    account_id          BIGINT      NOT NULL REFERENCES users(id),
+    csrf_token          TEXT        NOT NULL,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    absolute_expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at          TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS sessions_account_idx
+    ON sessions (account_id);
+CREATE INDEX IF NOT EXISTS sessions_absolute_expires_idx
+    ON sessions (absolute_expires_at)
+"""
+
 PG_ADVISORY_LOCK_ID = 719019
 
 # Ordered, additive and idempotent schema steps. The version is stored in
@@ -91,6 +131,8 @@ PG_SCHEMA_STEPS: tuple[tuple[int, str], ...] = (
     (2, PG_APPOINTMENTS_TABLE_SQL),
     (3, PG_AUTOMATION_EVENTS_TABLE_SQL),
     (4, PG_PARTIAL_INDEX_SQL),
+    (5, PG_USERS_TABLE_SQL),
+    (6, PG_SESSIONS_TABLE_SQL),
 )
 
 

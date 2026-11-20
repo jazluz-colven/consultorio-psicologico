@@ -1014,8 +1014,10 @@ aporte.
   política por códigos (`too_short`, `same_as_username`, `same_as_initial`),
   suite **426/0/0**; **T4 PASS**: configuración validada (idle 1800, absoluta
   28800 > idle, 5 intentos/900 s, Secure en producción, retención 365) y reloj
-  UTC `now_utc()`/`freeze()`, suite **483/0/0**. Evidencias en
-  `docs/evidencias/hu-020/`; **T5 (esquema de cuentas y sesiones) siguiente**.
+  UTC `now_utc()`/`freeze()`, suite **483/0/0**; **T5 PASS**: pasos 5–6
+  (`users`, `sessions`, rol cerrado, usuario case-insensitive único, token_hash
+  único, FK e índices), suite **489/0/0**. Evidencias en
+  `docs/evidencias/hu-020/`; **T6 (esquema de intentos y auditoría) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
