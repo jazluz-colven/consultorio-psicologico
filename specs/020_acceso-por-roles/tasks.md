@@ -183,6 +183,10 @@ TC-020-001..012 y TC-020-035 en verde.
 - **Pruebas:** TC-020-008, TC-020-009, TC-020-010, TC-020-011.
 - **Hecho cuando:** a los 30 min sin actividad y a las 8 h con actividad la
   sesión deja de validar, y el `token_hash` ≠ token de la cookie.
+- **Estado:** COMPLETADA — PASS (2026-11-21; 542/0/0). Evidencia:
+  `docs/evidencias/hu-020/t9-session-service.md`. Revisión `@revisor` APROBADA
+  tras corregir H-2 (`validate` sin `absolute_seconds`) y H-3 (`touch` rechaza
+  sesiones expiradas en absoluto).
 
 ### T10 — Sesiones: rotación, revocación y limpieza
 
@@ -505,15 +509,15 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| A1 — Fundamentos de acceso | T1–T10 | En ejecución — T1–T8 PASS; T9 siguiente |
+| A1 — Fundamentos de acceso | T1–T10 | En ejecución — T1–T9 PASS; T10 siguiente |
 | A2 — Enforcement de acceso y protección 018 | T11–T19 | Autorizada, pendiente de ejecución; depende de A1 |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
 
-- **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; **T1–T8 completadas**
+- **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; **T1–T9 completadas**
   (PASS; T1 392/0/0, T2 394/0/0, T3 426/0/0, T4 483/0/0, T5 489/0/0,
-  T6 494/0/0, T7 507/0/0, T8 521/0/0) y el resto pendiente.
+  T6 494/0/0, T7 507/0/0, T8 521/0/0, T9 542/0/0) y el resto pendiente.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación

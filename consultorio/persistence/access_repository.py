@@ -1,7 +1,9 @@
-"""Data access for internal accounts (Spec 020, T7); no business rules.
+"""Data access for the Spec 020 access tables; no business rules.
 
-This module owns **only the accounts slice** of ``users``. Sessions, login
-attempts and audit rows belong to T9/T12/T14 and are not implemented here.
+This module owns the accounts slice (T7), the session helpers used for login,
+validation and revocation (T8/T9) and the audit insert shared by the services
+(T8). Login attempts remain a later task. Session rows store only the token
+hash and the CSRF token, never the opaque token in clear.
 
 The SQL is written in the PostgreSQL dialect (``%s`` placeholders,
 ``INSERT ... RETURNING id``, ``rowcount`` and named row access), without an ORM.
@@ -25,6 +27,11 @@ DatabaseResource = Database | DatabaseTarget
 _ACCOUNT_COLUMNS = """
     id, username, role, password_hash, must_change_password,
     password_changed_at, created_at, updated_at
+"""
+
+_SESSION_COLUMNS = """
+    id, token_hash, account_id, csrf_token, created_at, last_seen_at,
+    absolute_expires_at, revoked_at
 """
 
 
@@ -61,6 +68,38 @@ def _to_account(row: Mapping[str, Any]) -> Account:
         password_changed_at=row["password_changed_at"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+    )
+
+
+@dataclass(frozen=True)
+class Session:
+    """A stored session; the token hash and CSRF token stay out of ``repr``.
+
+    The opaque session token is never stored (only ``token_hash``), so this
+    model cannot reconstruct the cookie (RF-4, RNF-7). ``revoked_at`` is
+    ``None`` while the session is active (``sessions.revoked_at``).
+    """
+
+    id: int
+    token_hash: str = field(repr=False)
+    account_id: int
+    csrf_token: str = field(repr=False)
+    created_at: datetime
+    last_seen_at: datetime
+    absolute_expires_at: datetime
+    revoked_at: datetime | None
+
+
+def _to_session(row: Mapping[str, Any]) -> Session:
+    return Session(
+        id=row["id"],
+        token_hash=row["token_hash"],
+        account_id=row["account_id"],
+        csrf_token=row["csrf_token"],
+        created_at=row["created_at"],
+        last_seen_at=row["last_seen_at"],
+        absolute_expires_at=row["absolute_expires_at"],
+        revoked_at=row["revoked_at"],
     )
 
 
@@ -135,6 +174,17 @@ def _fetch_account(
     return _to_account(row) if row is not None else None
 
 
+def _fetch_session(
+    connection: Any, session_id: int
+) -> Session | None:
+    row = _run(
+        connection,
+        f"SELECT {_SESSION_COLUMNS} FROM sessions WHERE id = %s",
+        (session_id,),
+    ).fetchone()
+    return _to_session(row) if row is not None else None
+
+
 def get_by_username(
     username: str, database: DatabaseResource
 ) -> Account | None:
@@ -161,6 +211,119 @@ def get_by_id(account_id: int, database: DatabaseResource) -> Account | None:
     """Return the account for ``account_id`` or ``None`` when it does not exist."""
     with _scope(database, write=False) as connection:
         return _fetch_account(connection, account_id)
+
+
+def insert_session_in_transaction(
+    connection: Any,
+    token_hash: str,
+    account_id: int,
+    csrf_token: str,
+    *,
+    created_at: datetime,
+    last_seen_at: datetime,
+    absolute_expires_at: datetime,
+) -> Session:
+    """Insert a session on an existing connection/transaction (T9).
+
+    The caller passes the SHA-256 hash, never the opaque token, plus the three
+    timestamps it computed with the injected clock. ``revoked_at`` starts as
+    ``NULL``. A duplicate ``token_hash`` is rejected by PostgreSQL and the
+    error propagates unchanged (T5 unique index; plan §2.3).
+    """
+    row = _run(
+        connection,
+        """
+        INSERT INTO sessions (
+            token_hash, account_id, csrf_token, created_at, last_seen_at,
+            absolute_expires_at
+        ) VALUES (%s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            token_hash,
+            account_id,
+            csrf_token,
+            created_at,
+            last_seen_at,
+            absolute_expires_at,
+        ),
+    ).fetchone()
+    created = _fetch_session(connection, int(row["id"]))
+    if created is None:  # pragma: no cover - defensive
+        raise RuntimeError("Session inserted but not found.")
+    return created
+
+
+def insert_session(
+    token_hash: str,
+    account_id: int,
+    csrf_token: str,
+    database: DatabaseResource,
+    *,
+    created_at: datetime,
+    last_seen_at: datetime,
+    absolute_expires_at: datetime,
+) -> Session:
+    """Insert a session in its own transaction and return the stored row.
+
+    Public T9 wrapper over ``insert_session_in_transaction``: exactly one
+    commit (or a full rollback) and, when the resource is a
+    ``DatabaseTarget``, the temporary ``Database`` is closed on every path.
+    """
+    with transaction_scope(database) as connection:
+        return insert_session_in_transaction(
+            connection,
+            token_hash,
+            account_id,
+            csrf_token,
+            created_at=created_at,
+            last_seen_at=last_seen_at,
+            absolute_expires_at=absolute_expires_at,
+        )
+
+
+def find_by_token_hash(
+    token_hash: str, database: DatabaseResource
+) -> Session | None:
+    """Return the session for ``token_hash`` or ``None`` when it is unknown.
+
+    The lookup is read-only and never accepts a token in clear: the service
+    hashes the cookie first (T9).
+    """
+    with _scope(database, write=False) as connection:
+        row = _run(
+            connection,
+            f"SELECT {_SESSION_COLUMNS} FROM sessions WHERE token_hash = %s",
+            (token_hash,),
+        ).fetchone()
+    return _to_session(row) if row is not None else None
+
+
+def touch(
+    session_id: int, seen_at: datetime, database: DatabaseResource
+) -> bool:
+    """Set ``last_seen_at = seen_at`` on an active, non-expired session (T9).
+
+    Only rows with ``revoked_at IS NULL`` **and** ``absolute_expires_at >
+    seen_at`` are updated, so neither a revoked nor an absolutely expired
+    session can be refreshed. A session at the exact expiry instant
+    (``absolute_expires_at = seen_at``) is not updated. Returns ``True`` only
+    when exactly one row changed; an unknown, revoked or expired
+    ``session_id`` returns ``False`` without a write.
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            """
+            UPDATE sessions
+               SET last_seen_at = %s
+             WHERE id = %s
+               AND revoked_at IS NULL
+               AND absolute_expires_at > %s
+            """,
+            (seen_at, session_id, seen_at),
+        )
+        return cursor.rowcount == 1
 
 
 def insert_account_in_transaction(

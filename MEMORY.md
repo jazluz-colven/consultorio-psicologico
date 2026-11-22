@@ -1024,8 +1024,11 @@ aporte.
   **507/0/0**; **T8 PASS (2026-11-20)**: `access_service.provision_account` y
   `reset_password` (rol exacto, política, scrypt, `must_change_password`,
   revocación de sesiones, auditoría transaccional y fail-closed), 14 tests
-  nuevos, suite **521/0/0**. Evidencias en `docs/evidencias/hu-020/`; **T9
-  (sesiones: alta y validación) siguiente**.
+  nuevos, suite **521/0/0**; **T9 PASS (2026-11-21)**: `session_service` con
+  token opaco, solo SHA-256 en BD, CSRF, inactividad 1800 s y expiración
+  absoluta 28800 s; `validate` sin `absolute_seconds` y `touch` rechaza
+  expiradas; 21 tests nuevos, suite **542/0/0**. Evidencias en
+  `docs/evidencias/hu-020/`; **T10 (rotación, revocación y limpieza) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
