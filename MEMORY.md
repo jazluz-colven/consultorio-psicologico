@@ -1029,8 +1029,12 @@ aporte.
   absoluta 28800 s; `validate` sin `absolute_seconds` y `touch` rechaza
   expiradas; 21 tests nuevos, suite **542/0/0**; **T10 PASS (2026-11-22)**:
   `rotate` atómico, `revoke`, `revoke_all_for_account` y `delete_expired`
-  (corte de 1 día), 12 tests nuevos, suite **554/0/0**. Evidencias en
-  `docs/evidencias/hu-020/`; **T11 (CSRF) siguiente**.
+  (corte de 1 día), 12 tests nuevos, suite **554/0/0**; **T11 PASS (2026-11-23)**:
+  `csrf_service` con token de sesión y doble envío firmado login
+  (`nonce.HMAC-SHA256`), `compare_digest`, secreto obligatorio y `LoginToken`
+  sin nonce/token en `repr`; 48 tests nuevos, suite **602/0/0**, revisor
+  **APROBADO**; enforcement HTTP y 403 quedan en T13/T15/T18. Evidencias en
+  `docs/evidencias/hu-020/`; **T12 (auditoría) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
