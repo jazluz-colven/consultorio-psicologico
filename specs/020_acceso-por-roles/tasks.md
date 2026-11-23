@@ -200,6 +200,10 @@ TC-020-001..012 y TC-020-035 en verde.
 - **Pruebas:** TC-020-011, TC-020-012, TC-020-035.
 - **Hecho cuando:** tras rotar, el token viejo devuelve 401 y la limpieza borra
   solo las caducadas.
+- **Estado:** COMPLETADA — PASS (2026-11-22; 554/0/0). Evidencia:
+  `docs/evidencias/hu-020/t10-session-lifecycle.md`. Revisión `@revisor`
+  APROBADA tras H-4/H-8/H-9. TC-020-035 cubierto a nivel servicio; la
+  invocación tras login y la rotación desde cambio obligatorio son T14/T16.
 
 ### Subfase A2 — Enforcement de acceso y protección de 018 (T11–T19)
 
@@ -509,15 +513,16 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 
 | Fase | Tareas | Estado |
 |---|---|---|
-| A1 — Fundamentos de acceso | T1–T10 | En ejecución — T1–T9 PASS; T10 siguiente |
-| A2 — Enforcement de acceso y protección 018 | T11–T19 | Autorizada, pendiente de ejecución; depende de A1 |
+| A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
+| A2 — Enforcement de acceso y protección 018 | T11–T19 | Autorizada, siguiente; depende de A1 |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
 
-- **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; **T1–T9 completadas**
+- **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; **T1–T10 completadas**
   (PASS; T1 392/0/0, T2 394/0/0, T3 426/0/0, T4 483/0/0, T5 489/0/0,
-  T6 494/0/0, T7 507/0/0, T8 521/0/0, T9 542/0/0) y el resto pendiente.
+  T6 494/0/0, T7 507/0/0, T8 521/0/0, T9 542/0/0, T10 554/0/0) y A2
+  (T11–T19) pendiente.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación

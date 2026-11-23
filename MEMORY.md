@@ -1027,8 +1027,10 @@ aporte.
   nuevos, suite **521/0/0**; **T9 PASS (2026-11-21)**: `session_service` con
   token opaco, solo SHA-256 en BD, CSRF, inactividad 1800 s y expiración
   absoluta 28800 s; `validate` sin `absolute_seconds` y `touch` rechaza
-  expiradas; 21 tests nuevos, suite **542/0/0**. Evidencias en
-  `docs/evidencias/hu-020/`; **T10 (rotación, revocación y limpieza) siguiente**.
+  expiradas; 21 tests nuevos, suite **542/0/0**; **T10 PASS (2026-11-22)**:
+  `rotate` atómico, `revoke`, `revoke_all_for_account` y `delete_expired`
+  (corte de 1 día), 12 tests nuevos, suite **554/0/0**. Evidencias en
+  `docs/evidencias/hu-020/`; **T11 (CSRF) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

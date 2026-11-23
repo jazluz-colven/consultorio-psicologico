@@ -1,9 +1,9 @@
 """Data access for the Spec 020 access tables; no business rules.
 
 This module owns the accounts slice (T7), the session helpers used for login,
-validation and revocation (T8/T9) and the audit insert shared by the services
-(T8). Login attempts remain a later task. Session rows store only the token
-hash and the CSRF token, never the opaque token in clear.
+validation, rotation, revocation and cleanup (T8/T9/T10) and the audit insert
+shared by the services (T8). Login attempts remain a later task. Session rows
+store only the token hash and the CSRF token, never the opaque token in clear.
 
 The SQL is written in the PostgreSQL dialect (``%s`` placeholders,
 ``INSERT ... RETURNING id``, ``rowcount`` and named row access), without an ORM.
@@ -324,6 +324,144 @@ def touch(
             (seen_at, session_id, seen_at),
         )
         return cursor.rowcount == 1
+
+
+def rotate_session_in_transaction(
+    connection: Any,
+    old_token_hash: str,
+    new_token_hash: str,
+    new_csrf_token: str,
+    *,
+    now: datetime,
+) -> Session | None:
+    """Rotate a session in one atomic ``UPDATE ... RETURNING`` (T10).
+
+    Replaces the token hash and CSRF token and refreshes ``last_seen_at`` only
+    when the old hash identifies a session that is neither revoked nor
+    absolutely expired at ``now`` (``absolute_expires_at > now``). ``id``,
+    ``account_id``, ``created_at`` and ``absolute_expires_at`` are preserved.
+    Returns the updated ``Session`` or ``None`` when no row matched; in that
+    case the old token stays valid and nothing is written.
+
+    If the follow-up read cannot find the row that was just updated, it raises
+    ``RuntimeError`` instead of returning ``None``: the surrounding transaction
+    then rolls back the ``UPDATE``, so the "nothing is written" contract also
+    holds on a read failure (same defensive pattern as
+    ``insert_session_in_transaction``).
+    """
+    row = _run(
+        connection,
+        """
+        UPDATE sessions
+           SET token_hash = %s,
+               csrf_token = %s,
+               last_seen_at = %s
+         WHERE token_hash = %s
+           AND revoked_at IS NULL
+           AND absolute_expires_at > %s
+        RETURNING id
+        """,
+        (new_token_hash, new_csrf_token, now, old_token_hash, now),
+    ).fetchone()
+    if row is None:
+        return None
+    rotated = _fetch_session(connection, int(row["id"]))
+    if rotated is None:  # pragma: no cover - defensive
+        raise RuntimeError("Session rotated but not found.")
+    return rotated
+
+
+def rotate_session(
+    old_token_hash: str,
+    new_token_hash: str,
+    new_csrf_token: str,
+    database: DatabaseResource,
+    *,
+    now: datetime,
+) -> Session | None:
+    """Rotate a session in its own transaction and return the stored row.
+
+    Public T10 wrapper over ``rotate_session_in_transaction``: exactly one
+    commit (or a full rollback) for the token invalidation and the new token.
+    """
+    with transaction_scope(database) as connection:
+        return rotate_session_in_transaction(
+            connection,
+            old_token_hash,
+            new_token_hash,
+            new_csrf_token,
+            now=now,
+        )
+
+
+def revoke_session(
+    session_id: int, revoked_at: datetime, database: DatabaseResource
+) -> bool:
+    """Revoke exactly one not yet revoked session (T10).
+
+    Only the row with ``id = session_id`` and ``revoked_at IS NULL`` is
+    updated, so revoking one session never affects another session of the same
+    account (RF-4, CL-12). A second call is idempotent: it returns ``False``
+    and preserves the original ``revoked_at`` instant.
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            """
+            UPDATE sessions
+               SET revoked_at = %s
+             WHERE id = %s
+               AND revoked_at IS NULL
+            """,
+            (revoked_at, session_id),
+        )
+        return cursor.rowcount == 1
+
+
+def revoke_account_sessions(
+    account_id: int, revoked_at: datetime, database: DatabaseResource
+) -> int:
+    """Revoke every not yet revoked session of ``account_id`` (T10).
+
+    Only rows with ``revoked_at IS NULL`` are touched, so other accounts and
+    already-revoked sessions are left intact and an earlier revocation instant
+    is never rewritten. Returns the number of rows actually updated.
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            """
+            UPDATE sessions
+               SET revoked_at = %s
+             WHERE account_id = %s
+               AND revoked_at IS NULL
+            """,
+            (revoked_at, account_id),
+        )
+        return int(cursor.rowcount)
+
+
+def delete_expired_sessions(
+    cutoff: datetime, database: DatabaseResource
+) -> int:
+    """Delete sessions that expired or were revoked strictly before ``cutoff``.
+
+    Removes rows whose ``absolute_expires_at < cutoff`` **or** whose
+    ``revoked_at IS NOT NULL AND revoked_at < cutoff``. Active sessions,
+    sessions at the exact cutoff instant (``<``, not ``<=``) and recently
+    expired/revoked sessions are kept. Returns the number of deleted rows.
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            """
+            DELETE FROM sessions
+             WHERE absolute_expires_at < %s
+                OR (revoked_at IS NOT NULL AND revoked_at < %s)
+            """,
+            (cutoff, cutoff),
+        )
+        return int(cursor.rowcount)
 
 
 def insert_account_in_transaction(

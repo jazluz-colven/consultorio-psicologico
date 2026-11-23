@@ -1,4 +1,4 @@
-"""Server-side session lifecycle for Spec 020 (T9: create and validate).
+"""Server-side session lifecycle for Spec 020 (T9/T10).
 
 Sessions are opaque and live in PostgreSQL: the browser receives a random token
 and the database stores only its SHA-256 hash, so reading ``sessions`` cannot
@@ -9,8 +9,10 @@ write (``touch`` of ``last_seen_at``).
 
 This module resolves **only** session + account. Roles, ``must_change_password``
 and every HTTP/Flask concern stay in the caller (T13): the returned
-``SessionContext`` carries the ``Account`` so the guard can decide. Rotation,
-revocation and cleanup belong to T10 and are not implemented here.
+``SessionContext`` carries the ``Account`` so the guard can decide. T9 covers
+creation and validation; T10 adds rotation (``rotate``), revocation
+(``revoke``/``revoke_all_for_account``) and cleanup (``delete_expired``), all
+driven by the same injectable clock.
 
 No token, hash, CSRF token or personal data is ever logged, and the clear token
 appears only in ``CreatedSession.token`` with ``repr=False``.
@@ -25,9 +27,13 @@ from consultorio.persistence.access_repository import (
     Account,
     DatabaseResource,
     Session,
+    delete_expired_sessions,
     find_by_token_hash,
     get_by_id,
     insert_session,
+    revoke_account_sessions,
+    revoke_session,
+    rotate_session,
     touch,
 )
 from consultorio.services import access_time
@@ -147,3 +153,102 @@ def validate(
         session=replace(session, last_seen_at=instant),
         account=account,
     )
+
+
+def rotate(
+    token: str | None,
+    database: DatabaseResource,
+    *,
+    now: datetime | None = None,
+) -> CreatedSession | None:
+    """Rotate a live session to a new token and CSRF token (T10).
+
+    Generates a fresh opaque token and CSRF token (``secrets.token_urlsafe(32)``
+    each) and replaces the old token hash in a single atomic
+    ``UPDATE ... RETURNING``. The rotation only succeeds for a session that is
+    neither revoked nor absolutely expired at ``now`` (``absolute_expires_at >
+    now``); ``id``, ``account_id``, ``created_at`` and ``absolute_expires_at``
+    are preserved while ``last_seen_at`` becomes ``now``.
+
+    Precondition: the caller must have validated the session beforehand,
+    including the idle window. ``rotate`` does **not** re-check
+    ``idle_seconds``; it is meant to run right after the guard (T16), which
+    already rejected idle sessions. Passing a stale token here only re-applies
+    the revoked/absolute-expiry conditions, not the idle one.
+
+    Returns ``None`` without any effect when the token is ``None``/empty,
+    unknown, revoked or absolutely expired. The clear new token is exposed only
+    through ``CreatedSession.token`` (``repr=False``); the old token stops
+    validating and the new one validates (TC-020-012).
+    """
+    if not token:
+        return None
+
+    instant = access_time.now_utc() if now is None else now
+    new_token = secrets.token_urlsafe(32)
+    new_csrf_token = secrets.token_urlsafe(32)
+    session = rotate_session(
+        hash_token(token),
+        hash_token(new_token),
+        new_csrf_token,
+        database,
+        now=instant,
+    )
+    if session is None:
+        return None
+
+    return CreatedSession(token=new_token, session=session)
+
+
+def revoke(
+    session_id: int,
+    database: DatabaseResource,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Revoke exactly one session, leaving the others untouched (T10).
+
+    Sets ``revoked_at = now`` only for the given session and only while it has
+    not yet been revoked, so closing one browser never affects another
+    simultaneous session of the same account (RF-4, CL-12). Returns ``True``
+    when one row changed; an unknown or already-revoked session returns
+    ``False`` without effect and keeps its original ``revoked_at``.
+    """
+    instant = access_time.now_utc() if now is None else now
+    return revoke_session(session_id, instant, database)
+
+
+def revoke_all_for_account(
+    account_id: int,
+    database: DatabaseResource,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Revoke every not yet revoked session of ``account_id`` (T10).
+
+    Used by the manual reset and the forced password change (plan §4.3). Other
+    accounts and already-revoked sessions are untouched, and the original
+    revocation instant of a revoked session is preserved. Returns the number of
+    sessions actually revoked.
+    """
+    instant = access_time.now_utc() if now is None else now
+    return revoke_account_sessions(account_id, instant, database)
+
+
+def delete_expired(
+    database: DatabaseResource,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Delete sessions expired or revoked more than one day ago (T10).
+
+    Removes rows with ``absolute_expires_at < now - 1 day`` or with
+    ``revoked_at IS NOT NULL AND revoked_at < now - 1 day``. Active sessions,
+    non-expired sessions and rows at the exact cutoff instant (``<``, not
+    ``<=``) are kept. Returns the number of deleted rows. The opportunistic
+    invocation after a successful login belongs to T14; this function only
+    implements and tests the cleanup itself (TC-020-035).
+    """
+    instant = access_time.now_utc() if now is None else now
+    cutoff = instant - timedelta(days=1)
+    return delete_expired_sessions(cutoff, database)
