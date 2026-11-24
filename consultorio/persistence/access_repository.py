@@ -34,6 +34,11 @@ _SESSION_COLUMNS = """
     absolute_expires_at, revoked_at
 """
 
+_AUDIT_COLUMNS = """
+    id, occurred_at, actor_account_id, actor_username, action, result,
+    resource_type, resource_id, reason
+"""
+
 
 def normalize_username(value: str) -> str:
     """Return the canonical username used for storage and lookups.
@@ -635,24 +640,28 @@ def insert_audit(
     reason: str | None = None,
     resource_type: str | None = None,
     resource_id: str | None = None,
+    occurred_at: datetime | None = None,
 ) -> int:
     """Insert one audit row on the given connection and return its id.
 
-    ``occurred_at`` uses the database default ``now()``. The action/result
-    catalogues are enforced by PostgreSQL ``CHECK`` constraints, not here, so
-    an unsupported value fails the transaction instead of being silently
-    accepted. No password, hash or clinical data is part of this contract.
+    ``occurred_at`` is optional: when it is ``None`` PostgreSQL applies the
+    column default ``now()`` (existing T8 calls keep working), otherwise the
+    caller-supplied UTC instant is stored explicitly (T12). The action/result
+    catalogues are enforced by PostgreSQL ``CHECK`` constraints, not here, so an
+    unsupported value fails the transaction instead of being silently accepted.
+    No password, hash or clinical data is part of this contract.
     """
     row = _run(
         connection,
         """
         INSERT INTO audit_log (
-            actor_account_id, actor_username, action, result,
+            occurred_at, actor_account_id, actor_username, action, result,
             resource_type, resource_id, reason
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ) VALUES (COALESCE(%s::timestamptz, now()), %s, %s, %s, %s, %s, %s, %s)
         RETURNING id
         """,
         (
+            occurred_at,
             actor_account_id,
             actor_username,
             action,
@@ -663,3 +672,72 @@ def insert_audit(
         ),
     ).fetchone()
     return int(row["id"])
+
+
+def query_audit(
+    database: DatabaseResource,
+    *,
+    occurred_from: datetime | None = None,
+    occurred_to: datetime | None = None,
+    actor_username: str | None = None,
+    action: str | None = None,
+    result: str | None = None,
+    limit: int = 200,
+) -> list[Mapping[str, Any]]:
+    """Return audit rows matching the filters, newest first (T12).
+
+    Read-only: it never writes. ``occurred_from``/``occurred_to`` are inclusive
+    bounds (``>=`` / ``<=``), ``actor_username`` is compared with the stored
+    canonical username, and ``limit`` is applied by the SQL ``LIMIT`` clause.
+    Ordering is ``occurred_at DESC, id DESC`` so equal instants stay
+    deterministic. Argument validation (limit range, UTC instants, catalogues)
+    belongs to ``audit_service``.
+    """
+    conditions: list[str] = []
+    params: list[object] = []
+    if occurred_from is not None:
+        conditions.append("occurred_at >= %s")
+        params.append(occurred_from)
+    if occurred_to is not None:
+        conditions.append("occurred_at <= %s")
+        params.append(occurred_to)
+    if actor_username is not None:
+        conditions.append("actor_username = %s")
+        params.append(actor_username)
+    if action is not None:
+        conditions.append("action = %s")
+        params.append(action)
+    if result is not None:
+        conditions.append("result = %s")
+        params.append(result)
+
+    where = ""
+    if conditions:
+        where = " WHERE " + " AND ".join(conditions)
+
+    query = (
+        f"SELECT {_AUDIT_COLUMNS} FROM audit_log{where} "
+        "ORDER BY occurred_at DESC, id DESC LIMIT %s"
+    )
+    params.append(limit)
+
+    with _scope(database, write=False) as connection:
+        rows = _run(connection, query, tuple(params)).fetchall()
+    return list(rows)
+
+
+def delete_audit_before(cutoff: datetime, database: DatabaseResource) -> int:
+    """Delete audit rows strictly older than ``cutoff`` and return the count.
+
+    Only ``audit_log`` is touched: accounts, sessions and login attempts keep
+    their rows. The comparison is strict (``<``), so a row exactly at the cutoff
+    instant is retained. Retention policy and cutoff computation belong to
+    ``audit_service.purge_older_than`` (RNF-8, T12).
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            "DELETE FROM audit_log WHERE occurred_at < %s",
+            (cutoff,),
+        )
+        return int(cursor.rowcount)

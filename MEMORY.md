@@ -1033,8 +1033,13 @@ aporte.
   `csrf_service` con token de sesión y doble envío firmado login
   (`nonce.HMAC-SHA256`), `compare_digest`, secreto obligatorio y `LoginToken`
   sin nonce/token en `repr`; 48 tests nuevos, suite **602/0/0**, revisor
-  **APROBADO**; enforcement HTTP y 403 quedan en T13/T15/T18. Evidencias en
-  `docs/evidencias/hu-020/`; **T12 (auditoría) siguiente**.
+  **APROBADO**; enforcement HTTP y 403 quedan en T13/T15/T18. **T12 PASS
+  (2026-11-23)**: `audit_service` con `AuditEntry` cerrado, `write`,
+  `write_in_transaction`, `write_best_effort`, `query` y `purge_older_than`;
+  fail-closed probado; 55 tests nuevos, suite **657/0/0**, revisor
+  **APROBADO**; integración en T13/T15/T19 y batching/script en T21.
+  Evidencias en `docs/evidencias/hu-020/`; **T13 (guard/roles/cabeceras)
+  siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
