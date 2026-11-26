@@ -192,7 +192,8 @@ rutas que **no existen**. El plan los resuelve así:
 request → after_request (cabeceras internas)
         → guard:
             cookie de sesión ausente/inválida/expirada/revocada
-                → auditoría de denegación → 401 + mensaje + enlace a /acceso
+                → 401 + mensaje + enlace a /acceso
+                  (no se audita: no hay actor identificable — RF-16)
             must_change_password
                 → GET: 303 /cambio-obligatorio
                 → POST: 403 sin efectos
@@ -397,6 +398,13 @@ estables**. La capa web los traduce con `access_content`.
 - Con la marca activa, el guard solo permite `GET/POST
   /cambio-obligatorio` y `POST /salir`; cualquier otra ruta interna responde
   `303` (GET) o `403` (POST) **sin ejecutar el handler**.
+
+> **Exención no incluida en el guard de T13 (N3):** el guard de T13 **no**
+> exime `/cambio-obligatorio` ni `/salir`. T16/T17 deben mantener esas rutas
+> **fuera del blueprint protegido** o registrar una **exención explícita**
+> antes de aplicar el guard. Si se aplica el guard sin esa exención, la marca
+> activa provoca un bucle de redirección (`303 /cambio-obligatorio`) y deja
+> `/salir` inaccesible.
 - El cambio exitoso actualiza `password_hash`, `password_changed_at`,
   `must_change_password = FALSE`, `updated_at`, **rota el token de sesión**
   (nuevo token, misma cuenta) y registra `password_change/success`.
@@ -606,6 +614,13 @@ def deny(reason: str, status: int) -> Response
 - Los códigos `401/403/429/503` son los ya usados por el proyecto (018/019);
   no se introduce un esquema nuevo.
 
+> **RF-19 — vía segura (parcial en T13):** T13 cumple el cuerpo del `403` con
+> `ACCESS_DENIED` (`No tienes acceso a esta sección.`), pero la «vía para iniciar
+> sesión o volver a una pantalla segura» de RF-19 queda **parcial** en T13. Debe
+> resolverse y verificarse en T15 (`/acceso`), T17 (`/interno` y salida) y T18
+> (enlaces en las páginas 018), y confirmarse en el cierre (T26–T28). **No se
+> modifica el texto contractual.**
+
 ### 7.4 Cabeceras de páginas internas
 
 - `after_request` del blueprint protegido (y de `auth`) añade:
@@ -643,6 +658,12 @@ class AuditEntry:
   dato clínico. `resource_id` es la referencia interna de la cita ya usada en
   018; no se añaden campos de paciente.
 - `actor_username` se toma de la sesión autenticada, no del formulario.
+- **Sin sesión no hay entrada de auditoría (RF-16):** una denegación por cookie
+  ausente, inválida, expirada o revocada responde `401` pero **no** se audita,
+  porque `actor_username` es obligatorio y no existe actor identificable. **No**
+  se usa un actor ficticio (`anonymous` u otro). Las denegaciones **con sesión
+  identificable** (rol no autorizado, CSRF inválido, `must_change_password` en
+  método mutable) sí se auditan como `access_denied` (§8.4).
 
 ### 8.2 Modos de escritura
 
@@ -654,8 +675,15 @@ class AuditEntry:
 
 **Fail-closed (RF-22):** en acciones mutables, si `write` o
 `write_in_transaction` fallan, se hace `rollback` del efecto de negocio y se
-responde `503` con el mensaje de error de operación. Nunca «éxito con
-auditoría perdida». Excepciones: logout (§8.5) y lecturas internas.
+responde `503` con el mensaje de error de operación. Nunca «éxito con auditoría
+perdida». Excepciones: logout (§8.5) y lecturas internas.
+
+> **Alcance de `access_denied` (RF-16):** `write(entry)` audita las denegaciones
+> **con sesión identificable** (rol no autorizado, CSRF inválido y
+> `must_change_password` en método mutable). El `401` por cookie
+> ausente/inválida/expirada/revocada **no** se audita: no hay actor
+> identificable y RF-16 prohíbe entradas sin actor; no se inventa un actor
+> (`anonymous`).
 
 > **D8 NO ADOPTADA (2026-11-18).** No se extiende el fail-closed a las lecturas
 > internas. Para `agenda_view` y `appointment_detail` la auditoría es
@@ -706,7 +734,7 @@ Estrategia en dos fases (D9):
 | `appointment_detail` | Apertura detalle 018 | `success`, `not_found`; **best-effort** en lectura (D8 no adoptada) |
 | `appointment_cancel` | Cancelación 018 | `success`, `failure` |
 | `appointment_reschedule` | Reprogramación 018 | `pending`, `success`, `partial` |
-| `access_denied` | Guard: sin sesión, rol, CSRF, must-change POST | `denied` |
+| `access_denied` | Guard **con sesión identificable**: rol no autorizado, CSRF inválido y `must_change_password` en método mutable. El **401 sin sesión no se audita** (RF-16: no hay actor) | `denied` |
 
 ### 8.5 Excepción de logout
 
@@ -1032,7 +1060,7 @@ La numeración se corresponde **exactamente** con `spec.md` (RF-1..RF-22).
 | RF-9 | Cancelar y reprogramar 018 para ambos roles | T18, T25 | TC-020-025/027/028 |
 | RF-10 | Acción no permitida: denegar sin efectos ni revelar | T13, T18, T25 | TC-020-024/025 |
 | RF-11 | Fechas pasadas y futuras sin restricción nueva | T13, T24 | TC-020-040 (**E2E pendiente**) |
-| RF-12 | Mostrar únicamente las acciones del rol | T13, T17, T18 | TC-020-025/036 |
+| RF-12 | Mostrar únicamente las acciones del rol (T13 verifica **solo autorización por rol**; **la visualización corresponde a T17/T18**) | T13, T17, T18 | TC-020-025/036 |
 | RF-13 | CSRF en toda acción mutable | T11, T15, T16, T18 | TC-020-019/020/021 |
 | RF-14 | Auditoría de acciones internas relevantes (lecturas best-effort, D8 no adoptada) | T12, T19, T24 | TC-020-029/031/032/043 |
 | RF-15 | Auditoría de intento fallido/denegado sin contraseña | T12, T14 | TC-020-014/029 |

@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T12 completadas; resto pendiente.**
+> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T13 completadas; resto pendiente.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -258,9 +258,11 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 
 ### T13 — Guard interno, roles y cabeceras
 
+- **Estado:** COMPLETADA — ACEPTADA FUNCIONALMENTE (2026-11-26).
 - **Objetivo:** una única puerta para toda ruta interna.
-- **Cubre:** RF-1, RF-7, RF-10, RF-11, RF-12, RF-19, RNF-3, RNF-14, CL-1,
-  CL-5, CL-10, D16.
+- **Cubre:** RF-1, RF-7, RF-10, RF-11, **RF-12 (parcial: autorización por rol;
+  la visualización de acciones por rol es T17/T18)**, RF-19, RNF-3, RNF-14,
+  CL-1, CL-5, CL-10, D16.
 - **Alcance:** `web/access.py` con `INTERNAL_ROLES`, `current_session`,
   `require_session`, `login_required`, `protect_internal_blueprint`, `deny`;
   `after_request` con `no-store` y `no-referrer`; auditoría de denegaciones;
@@ -268,6 +270,13 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 - **Depende:** T10, T11, T12. **Restricción:** el guard no consulta la BD
   directamente; usa `session_service`.
 - **Pruebas:** TC-020-022, TC-020-023, TC-020-024, TC-020-036, TC-020-040.
+- **Nota RF-19 (parcial):** T13 cubre el cuerpo del `403` (`ACCESS_DENIED`,
+  plan §7.3), pero la «vía para iniciar sesión o volver a una pantalla segura»
+  queda **parcial** en T13; se resuelve y verifica en T15/T17/T18 y en el cierre
+  (T26–T28). No se cambia el copy.
+- **Nota RF-12 (parcial):** T13 verifica la **autorización por rol** (rechazo de
+  roles no internos), pero **no** la visualización de acciones por rol; esa parte
+  corresponde a T17/T18. RF-12 queda parcial en T13.
 - **Hecho cuando:** 401/403/303 salen con las cabeceras y el blueprint de test
   demuestra que el guard protege rutas tipo agenda sin restringir fechas.
 
@@ -298,6 +307,14 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
   doble envío); `Set-Cookie` con `HttpOnly`/`SameSite`/`Secure`.
 - **Depende:** T13, T14. **Restricción:** si ya hay sesión válida → `303
   /interno`; credenciales malas → 401; bloqueo → 429.
+- **Nota RF-19 (vía segura):** esta tarea aporta el destino `/acceso` de la
+  «vía para iniciar sesión» que T13 deja parcial; debe ofrecerse desde las
+  páginas de denegación.
+- **Nota H2/H4 (`login_required` en rutas sueltas):** si se usa `login_required`
+  fuera de un blueprint protegido, el default solo exime `GET` y el `503` de
+  `PersistenceUnavailable` puede salir sin `no-store`/`no-referrer`; usar el
+  blueprint protegido o pasar `methods=("GET","HEAD","OPTIONS")` y validar las
+  cabeceras. No se cambia el default ni la API.
 - **Pruebas:** TC-020-013, TC-020-014, TC-020-019.
 - **Hecho cuando:** login correcto deja cookie y lleva a `/interno`; incorrecto
   muestra el literal y no crea sesión; el botón no se puede enviar dos veces.
@@ -311,6 +328,15 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
   GET y bloquea POST.
 - **Depende:** T15. **Restricción:** no permitir ninguna otra ruta interna con
   la marca activa salvo `/salir`.
+- **Nota N3 (exención del guard):** el guard de T13 **no** exime
+  `/cambio-obligatorio`; esta ruta debe quedar fuera del blueprint protegido o
+  contar con una exención explícita **antes** de aplicar el guard (si no, la
+  marca activa produce un bucle `303 /cambio-obligatorio`).
+- **Nota H2/H4 (`login_required` en rutas sueltas):** si se usa `login_required`
+  fuera de un blueprint protegido, el default solo exime `GET` y el `503` de
+  `PersistenceUnavailable` puede salir sin `no-store`/`no-referrer`; usar el
+  blueprint protegido o pasar `methods=("GET","HEAD","OPTIONS")` y validar las
+  cabeceras. No se cambia el default ni la API.
 - **Pruebas:** TC-020-007, TC-020-012, TC-020-023.
 - **Hecho cuando:** con marca, una ruta interna devuelve 303 (GET); tras un
   cambio válido se accede y el token anterior deja de servir.
@@ -324,6 +350,23 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
   plantillas y navegación.
 - **Depende:** T15. **Restricción:** sin listar pacientes/citas; logout no se
   bloquea si falla la auditoría.
+- **Nota N3 (exención del guard):** el guard de T13 **no** exime `/salir`; esta
+  ruta debe quedar fuera del blueprint protegido o contar con una exención
+  explícita **antes** de aplicar el guard, para que el cierre de sesión siga
+  disponible.
+- **Nota RF-19 (vía segura):** `/interno` es la «pantalla segura» de RF-19;
+  verificar que las respuestas de denegación enlazan a `/acceso` o `/interno`
+  (conexión con T15/T18).
+- **Nota H3 (propiedad de la vía segura del `403`):** al crear `/interno`, T17
+  debe **añadir** la vía segura (`/interno` o `/acceso`) al `403` genérico de
+  `deny()` **o coordinarlo explícitamente con T18**, y **probarlo**. No basta
+  con «verificar» que ya existe.
+- **Nota H2/H4 (`login_required` en rutas sueltas):** si `/salir` o `/interno`
+  se protegen con `login_required` fuera de un blueprint protegido, el default
+  solo exime `GET` y el `503` de `PersistenceUnavailable` puede salir sin
+  `no-store`/`no-referrer`; usar el blueprint protegido o pasar
+  `methods=("GET","HEAD","OPTIONS")` y validar las cabeceras. No se cambia el
+  default ni la API.
 - **Pruebas:** TC-020-033, TC-020-036.
 - **Hecho cuando:** tras `/salir` la cookie ya no valida y `/interno` exige
   sesión.
@@ -340,6 +383,9 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 - **Depende:** T13, T17. **Restricción:** conservar literales y reglas de
   010/018; sin cambios de negocio.
 - **Pruebas:** TC-020-025, TC-020-026, TC-020-027, TC-020-028.
+- **Nota RF-19 (vía segura):** incluir en las páginas de 018 el enlace de
+  vuelta a una pantalla segura (`/interno`) o a `/acceso`; el cuerpo del `403`
+  sigue siendo el literal contractual `ACCESS_DENIED` (plan §7.3).
 - **Hecho cuando:** anónimo → 401, `must_change` → 303/403, ambos roles → 200, y
   los tres flujos de 018 funcionan igual que antes.
 
@@ -487,6 +533,12 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   004/005/006/010/017/018/019; registrar PASS/FAIL y pendientes.
 - **Depende:** Fase A (y B si está disponible). **Restricción:** no declarar
   PASS por inspección de código.
+- **Nota H2 (503 sin cabeceras en ruta suelta):** el caso de
+  `PersistenceUnavailable` en una denegación de ruta protegida solo con
+  `login_required` (sin blueprint) devuelve `503` **sin** `Cache-Control:
+  no-store` ni `Referrer-Policy: no-referrer`; debe verificarse y corregirse
+  antes del cierre. La prueba B1 de T13 documenta el comportamiento actual; no
+  lo oculta.
 - **Pruebas:** TC-020-041, TC-020-042.
 - **Hecho cuando:** existe el informe con recuento real, casos ejecutados y
   lista de pendientes.

@@ -1038,8 +1038,11 @@ aporte.
   `write_in_transaction`, `write_best_effort`, `query` y `purge_older_than`;
   fail-closed probado; 55 tests nuevos, suite **657/0/0**, revisor
   **APROBADO**; integración en T13/T15/T19 y batching/script en T21.
-  Evidencias en `docs/evidencias/hu-020/`; **T13 (guard/roles/cabeceras)
-  siguiente**.
+  Evidencias en `docs/evidencias/hu-020/`; **T13 ACEPTADA (2026-11-26)**:
+  `web/access.py` (guard, roles, CSRF, cabeceras, `next` local), 36 tests
+  propios, suite **693/0/0**, revisor **APROBADO**, evidencia `t13-guard.md`.
+  RF-12/RF-19/RF-7/RF-11 quedan parciales declarados; H2/H3/H4 diferidos a
+  T17/T18/T26. **T14 (login y bloqueo) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
