@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T13 completadas; resto pendiente.**
+> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T14 completadas (T13 y T14 aceptadas); T15–T19 pendientes.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -282,21 +282,30 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 
 ### T14 — Servicio de login y bloqueo
 
+- **Estado:** COMPLETADA — ACEPTADA FUNCIONALMENTE (2026-11-28). Re-revisión
+  `@revisor` **APROBADO**; B1 resuelto (login atómico con su auditoría). 16 tests
+  T14 y suite **709 PASS**.
 - **Objetivo:** credenciales, ventana de intentos y sesión.
-- **Cubre:** RF-1, RF-2, RF-3, RF-6, RNF-6, CL-7, D5, D6.
+- **Cubre:** RF-2, RF-3, RF-6, **RF-15 (login como excepción)**, **RF-22 (parte
+  de login)**, RNF-6, CL-7, **CL-11 (parte de login)**, D5, D6.
 - **Alcance:** `services/login_service.py` con `authenticate`: CSRF de login,
   conteo en ventana, bloqueo antes de verificar, hash ficticio para usuario
   inexistente, inserción de intentos, **reinicio del conteo de fallos tras un
-  acceso correcto (D6)**, auditoría y creación de sesión.
+  acceso correcto (D6)**, auditoría y creación de sesión. La inserción del
+  intento, la creación de sesión (solo en éxito) y la auditoría se ejecutan en
+  una **transacción única**; si la auditoría falla, se hace rollback del intento
+  (y de la sesión en el éxito) y se propaga el error (RF-22).
 - **Depende:** T8, T10, T12. **Restricción:** mensaje único; bloqueado no inserta
   filas; **el éxito reinicia el conteo de fallos** contando solo los fallos
   posteriores al último `success` de la cuenta (D6 aprobada); un intento
   bloqueado no alarga ni reinicia la ventana.
 - **Pruebas:** TC-020-013, TC-020-014, TC-020-015, TC-020-016, TC-020-017,
-  TC-020-018.
+  TC-020-018, TC-020-021 (parte de servicio), TC-020-030 (login), TC-020-035
+  (invocación). **16 tests T14 PASS**.
 - **Hecho cuando:** el 6.º intento sigue bloqueado con contraseña correcta, a
   los 15 min vuelve a permitir y, tras un acceso correcto, los fallos anteriores
-  dejan de contar (TC-020-018).
+  dejan de contar (TC-020-018); y un fallo de auditoría forzado en éxito y en
+  fallo no deja sesión, intento ni auditoría (TC-020-030).
 
 ### T15 — Ruta `/acceso` y formulario
 
@@ -574,7 +583,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 | Fase | Tareas | Estado |
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
-| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13–T19 pendientes |
+| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13 ACEPTADA; T14 ACEPTADA; T15–T19 pendientes |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
@@ -582,7 +591,9 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 - **Plan 020 aprobado el 2026-11-18.** Tareas **autorizadas**; **T1–T12 completadas**
   (PASS; T1 392/0/0, T2 394/0/0, T3 426/0/0, T4 483/0/0, T5 489/0/0,
   T6 494/0/0, T7 507/0/0, T8 521/0/0, T9 542/0/0, T10 554/0/0,
-  T11 602/0/0, T12 657/0/0) y A2 (T13–T19) pendiente.
+  T11 602/0/0, T12 657/0/0), **T13 ACEPTADA FUNCIONALMENTE (2026-11-26)** y
+  **T14 ACEPTADA FUNCIONALMENTE (2026-11-28)**: B1 corregido, 16 tests T14 y
+  suite **709/0/0**, revisor **APROBADO**. T15–T19 pendientes.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación

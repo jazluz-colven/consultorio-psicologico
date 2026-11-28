@@ -1,9 +1,10 @@
 """Data access for the Spec 020 access tables; no business rules.
 
 This module owns the accounts slice (T7), the session helpers used for login,
-validation, rotation, revocation and cleanup (T8/T9/T10) and the audit insert
-shared by the services (T8). Login attempts remain a later task. Session rows
-store only the token hash and the CSRF token, never the opaque token in clear.
+validation, rotation, revocation and cleanup (T8/T9/T10), the login-attempt
+helpers used by the lockout window (T14) and the audit insert shared by the
+services (T8). Session rows store only the token hash and the CSRF token, never
+the opaque token in clear.
 
 The SQL is written in the PostgreSQL dialect (``%s`` placeholders,
 ``INSERT ... RETURNING id``, ``rowcount`` and named row access), without an ORM.
@@ -467,6 +468,108 @@ def delete_expired_sessions(
             (cutoff, cutoff),
         )
         return int(cursor.rowcount)
+
+
+def insert_login_attempt_in_transaction(
+    connection: Any,
+    username: str,
+    account_id: int | None,
+    success: bool,
+    *,
+    attempted_at: datetime,
+) -> int:
+    """Insert one login attempt on an existing connection/transaction (T14).
+
+    ``username`` is normalized before the insert and ``account_id`` stays
+    ``NULL`` when the account is unknown, so an attempt never invents a foreign
+    key. ``attempted_at`` is supplied by the caller's injected clock; the
+    repository does not compute the window. The caller owns the transaction, so
+    the attempt is committed or rolled back together with the session and the
+    audit row (RF-22, plan §6.1). Blocked attempts are **not** inserted by the
+    service (plan §6.2); this helper only records the attempts that actually
+    reached password verification.
+    """
+    normalized = normalize_username(username)
+    row = _run(
+        connection,
+        """
+        INSERT INTO login_attempts (
+            username, account_id, attempted_at, success
+        ) VALUES (%s, %s, %s, %s)
+        RETURNING id
+        """,
+        (normalized, account_id, attempted_at, success),
+    ).fetchone()
+    return int(row["id"])
+
+
+def insert_login_attempt(
+    username: str,
+    account_id: int | None,
+    success: bool,
+    database: DatabaseResource,
+    *,
+    attempted_at: datetime,
+) -> int:
+    """Insert one login attempt in its own transaction and return its id (T14).
+
+    Public wrapper over ``insert_login_attempt_in_transaction``: exactly one
+    commit (or a full rollback) and, when the resource is a ``DatabaseTarget``,
+    the temporary ``Database`` is closed on every path. The normalization and
+    ``account_id`` contract are unchanged.
+    """
+    with transaction_scope(database) as connection:
+        return insert_login_attempt_in_transaction(
+            connection,
+            username,
+            account_id,
+            success,
+            attempted_at=attempted_at,
+        )
+
+
+def count_failures_in_window(
+    username: str,
+    database: DatabaseResource,
+    *,
+    since: datetime,
+    until: datetime,
+) -> int:
+    """Count failed attempts inside ``[since, until]`` after the last success.
+
+    Only rows with ``success = FALSE`` and ``lower(username) = %s`` are counted.
+    The window is inclusive on both ends (``>=`` / ``<=``), as fixed by plan
+    §6.1. D6 (approved) is implemented here: failures at or before the latest
+    ``success = TRUE`` marker of that username do not count, so a successful
+    login restarts the failure window. When there is no success marker the
+    subquery yields ``-infinity`` and every failure in the window counts. The
+    read is performed on the same connection scope as the other repository
+    reads and never writes.
+    """
+    normalized = normalize_username(username)
+    with _scope(database, write=False) as connection:
+        row = _run(
+            connection,
+            """
+            SELECT count(*) AS total
+              FROM login_attempts
+             WHERE lower(username) = %s
+               AND success = FALSE
+               AND attempted_at >= %s
+               AND attempted_at <= %s
+               AND attempted_at > COALESCE(
+                   (
+                       SELECT max(attempted_at)
+                         FROM login_attempts
+                        WHERE lower(username) = %s
+                          AND success = TRUE
+                   ),
+                   '-infinity'::timestamptz
+               )
+            """,
+            (normalized, since, until, normalized),
+        ).fetchone()
+    return int(row["total"])
 
 
 def insert_account_in_transaction(

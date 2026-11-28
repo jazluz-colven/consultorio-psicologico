@@ -22,6 +22,7 @@ import hashlib
 import secrets
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from typing import Any
 
 from consultorio.persistence.access_repository import (
     Account,
@@ -30,11 +31,12 @@ from consultorio.persistence.access_repository import (
     delete_expired_sessions,
     find_by_token_hash,
     get_by_id,
-    insert_session,
+    insert_session_in_transaction,
     revoke_account_sessions,
     revoke_session,
     rotate_session,
     touch,
+    transaction_scope,
 )
 from consultorio.services import access_time
 
@@ -75,6 +77,35 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def create_in_transaction(
+    connection: Any,
+    account: Account,
+    *,
+    absolute_seconds: int,
+    now: datetime | None = None,
+) -> CreatedSession:
+    """Create a session on an existing connection/transaction and return it.
+
+    Same token generation and stored values as ``create`` (RNF-4, RNF-7), but
+    the ``INSERT`` runs on the caller's connection and the caller owns the
+    commit/rollback. Login uses this so the session is committed or discarded
+    together with the attempt and its audit row (RF-22, plan §6.1).
+    """
+    instant = access_time.now_utc() if now is None else now
+    token = secrets.token_urlsafe(32)
+    csrf_token = secrets.token_urlsafe(32)
+    session = insert_session_in_transaction(
+        connection,
+        hash_token(token),
+        account.id,
+        csrf_token,
+        created_at=instant,
+        last_seen_at=instant,
+        absolute_expires_at=instant + timedelta(seconds=absolute_seconds),
+    )
+    return CreatedSession(token=token, session=session)
+
+
 def create(
     account: Account,
     database: DatabaseResource,
@@ -88,21 +119,17 @@ def create(
     token (RNF-4), stores only ``sha256(token)`` and fixes ``created_at``,
     ``last_seen_at`` and ``absolute_expires_at`` from ``now`` (default
     ``access_time.now_utc()``). The token reaches the caller only through
-    ``CreatedSession`` (RNF-7).
+    ``CreatedSession`` (RNF-7). The insert is delegated to
+    ``create_in_transaction`` inside its own ``transaction_scope``, so the
+    public contract is unchanged: exactly one commit (or a full rollback).
     """
-    instant = access_time.now_utc() if now is None else now
-    token = secrets.token_urlsafe(32)
-    csrf_token = secrets.token_urlsafe(32)
-    session = insert_session(
-        hash_token(token),
-        account.id,
-        csrf_token,
-        database,
-        created_at=instant,
-        last_seen_at=instant,
-        absolute_expires_at=instant + timedelta(seconds=absolute_seconds),
-    )
-    return CreatedSession(token=token, session=session)
+    with transaction_scope(database) as connection:
+        return create_in_transaction(
+            connection,
+            account,
+            absolute_seconds=absolute_seconds,
+            now=now,
+        )
 
 
 def validate(

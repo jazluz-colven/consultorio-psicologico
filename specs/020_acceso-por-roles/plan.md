@@ -512,12 +512,31 @@ POST /acceso (usuario, contraseña, csrf)
   → buscar cuenta por lower(username)
   → verificar contraseña con scrypt (o hash ficticio si no existe, para
     tiempo constante)
-  → fallo → INSERT login_attempts(success=false) → auditar login/failure
-            (reason=invalid_credentials) → 401 mensaje genérico
-  → éxito → INSERT login_attempts(success=true) → reinicia el conteo de fallos
-            de la cuenta (D6) → crear sesión → auditar
-            login/success → 303 /interno (o /cambio-obligatorio si aplica)
+  → fallo → TRANSACCIÓN ÚNICA: INSERT login_attempts(success=false) +
+            audit_log login/failure (reason=invalid_credentials)
+            → si falla la auditoría: rollback de intento y auditoría + propagar
+              → 503 (sin intento, sin auditoría)
+            → commit OK → 401 mensaje genérico
+  → éxito → TRANSACCIÓN ÚNICA: INSERT login_attempts(success=true) (reinicia
+            el conteo de fallos de la cuenta, D6) + crear sesión +
+            audit_log login/success
+            → si falla la auditoría: rollback de intento y sesión + propagar
+              → 503 (sin sesión, sin intento, sin auditoría)
+            → commit OK → limpieza oportunista de sesiones (§4.4, fuera de la
+              transacción y best-effort) → 303 /interno (o /cambio-obligatorio
+              si aplica)
 ```
+
+- **Atomicidad del login (RF-22):** iniciar sesión es una **acción mutable**
+  (spec, «Acción mutable»; RF-22). El intento y su auditoría se escriben en una
+  **sola transacción**; en el éxito la sesión participa de esa misma
+  transacción. Si la auditoría falla, se revierte todo el conjunto y se propaga
+  el error; **nunca** queda sesión o intento sin auditoría. La limpieza
+  oportunista de sesiones es posterior al commit y no puede romper el login.
+- **CSRF inválido y bloqueo:** no insertan fila en `login_attempts`. La
+  auditoría de la denegación mantiene el tratamiento ya definido en §5.1 y §8.2
+  (el bloqueo se audita como `login/denied` con el identificador introducido,
+  RF-15).
 
 - **Mensaje único** ante usuario inexistente y contraseña incorrecta:
   `Usuario o contraseña incorrectos.` No se revela si la cuenta existe.
@@ -657,26 +676,38 @@ class AuditEntry:
 - **Prohibido** guardar nombre, teléfono, correo, motivo de consulta o cualquier
   dato clínico. `resource_id` es la referencia interna de la cita ya usada en
   018; no se añaden campos de paciente.
-- `actor_username` se toma de la sesión autenticada, no del formulario.
-- **Sin sesión no hay entrada de auditoría (RF-16):** una denegación por cookie
+- **Acciones con sesión:** `actor_username` se toma de la sesión/cuenta
+  autenticada, nunca del formulario.
+- **Login (éxito, fallo, bloqueo o CSRF inválido):** no hay sesión; la entrada
+  usa el **identificador introducido normalizado** (`trim + lower`) y, en el
+  éxito, la cuenta resuelta. Si el identificador normalizado está vacío, **no**
+  se crea entrada (RF-16) y no se inventa un actor. Se registra el identificador,
+  nunca la contraseña (RF-15).
+- **Denegaciones de acceso sin sesión (RF-16):** una denegación por cookie
   ausente, inválida, expirada o revocada responde `401` pero **no** se audita,
-  porque `actor_username` es obligatorio y no existe actor identificable. **No**
-  se usa un actor ficticio (`anonymous` u otro). Las denegaciones **con sesión
-  identificable** (rol no autorizado, CSRF inválido, `must_change_password` en
-  método mutable) sí se auditan como `access_denied` (§8.4).
+  porque no existe actor identificable. **No** se usa un actor ficticio
+  (`anonymous` u otro). El **login es la excepción prevista por RF-15**: en
+  fallo, bloqueo o CSRF inválido se audita el identificador introducido, no una
+  sesión inexistente. Las denegaciones **con sesión identificable** (rol no
+  autorizado, CSRF inválido, `must_change_password` en método mutable) sí se
+  auditan como `access_denied` (§8.4).
 
 ### 8.2 Modos de escritura
 
 | Modo | Uso | Garantía |
 |---|---|---|
-| `write(entry)` | Acciones no transaccionales (login, logout, cambio de contraseña, denegaciones) | Inserta y confirma; si falla, propaga |
-| `write_in_transaction(conn, entry)` | Acciones que ya abren transacción (cancelación 010, reprogramación) | Inserta en **la misma** transacción; el commit/rollback decide ambos efectos |
-| `write_best_effort(entry)` | Logout y lecturas internas (`agenda_view`, `appointment_detail`) | Captura el error, registra un `WARNING` en el log de aplicación y no impide la operación |
+| `write(entry)` | Acciones no transaccionales (cambio de contraseña y denegaciones) | Inserta y confirma; si falla, propaga |
+| `write_in_transaction(conn, entry)` | Acciones que participan en una transacción única: cancelación 010, reprogramación y **login (intento + sesión + auditoría)** | Inserta en **la misma** transacción; el commit/rollback decide ambos efectos. En login, el rollback revierte intento y, en el éxito, también la sesión |
+| `write_best_effort(entry)` | Logout (excepción de RF-22) y lecturas internas (`agenda_view`, `appointment_detail`) | Captura el error, registra un `WARNING` en el log de aplicación y no impide la operación |
 
 **Fail-closed (RF-22):** en acciones mutables, si `write` o
 `write_in_transaction` fallan, se hace `rollback` del efecto de negocio y se
 responde `503` con el mensaje de error de operación. Nunca «éxito con auditoría
-perdida». Excepciones: logout (§8.5) y lecturas internas.
+perdida». **El login es una acción mutable y está incluido**: si falla la
+auditoría, se revierten el intento y —en el éxito— la sesión creada, y se
+propaga el error. La **única excepción de RF-22 sigue siendo el cierre de
+sesión** (§8.5); las lecturas internas no son acciones mutables y mantienen su
+auditoría best-effort (D8 no adoptada).
 
 > **Alcance de `access_denied` (RF-16):** `write(entry)` audita las denegaciones
 > **con sesión identificable** (rol no autorizado, CSRF inválido y
@@ -1017,7 +1048,7 @@ psicologa:    rol psychologist,  contraseña temporal, must_change_password=TRUE
 | TC-020-027 | 018 | Cancelación con sesión mantiene reglas y literales de 010/018 |
 | TC-020-028 | 018 | Reprogramación con sesión mantiene reglas de 018 |
 | TC-020-029 | Auditoría | Contrato: campos obligatorios y ausencia de PII |
-| TC-020-030 | Auditoría | Fallo de insert en mutación → rollback y 503 |
+| TC-020-030 | Auditoría | Fallo de insert de auditoría en acción mutable → rollback y 503. Incluye login: fallo de auditoría en éxito y en fallo → sin sesión, sin intento, sin auditoría y excepción/503 |
 | TC-020-031 | Auditoría | Cancelación: auditoría y estado en la misma transacción |
 | TC-020-032 | Auditoría | Reprogramación: `pending` → `success`/`partial` |
 | TC-020-033 | Auditoría | Logout revoca aunque falle la auditoría |
@@ -1070,7 +1101,7 @@ La numeración se corresponde **exactamente** con `spec.md` (RF-1..RF-22).
 | RF-19 | Mensajes de denegación en español sin datos de terceros | T2, T13, T15, T18 | TC-020-002/022/024 |
 | RF-20 | Cambio obligatorio en primer acceso y tras reset | T3, T7, T8, T16, T22 | TC-020-007/023/039 |
 | RF-21 | Exactamente un rol por cuenta | T5, T7, T8 | TC-020-004/005 |
-| RF-22 | Fail-closed de auditoría en acciones mutables (excepción: cierre de sesión) | T12, T17, T19 | TC-020-030/033 |
+| RF-22 | Fail-closed de auditoría en acciones mutables, incluido el login (excepción: cierre de sesión) | T12, T14, T17, T19 | TC-020-030/033 |
 
 ### 15.2 RNF y casos límite
 
@@ -1104,7 +1135,7 @@ La numeración se corresponde **exactamente** con `spec.md`
 | CL-8 | Operación concurrente sobre la misma cita | T19 | TC-020-031/032 |
 | CL-9 | Fecha inválida, sin citas o cambio rápido de fecha | T24 | TC-020-040 |
 | CL-10 | Navegador sin cookies o con cookies bloqueadas | T9, T13, T15 | TC-020-022 |
-| CL-11 | Fallo de auditoría o de BD en una acción mutable | T12, T19 | TC-020-030 |
+| CL-11 | Fallo de auditoría o de BD en una acción mutable (incluido login) | T12, T14, T19 | TC-020-030 |
 | CL-12 | Cierre de una sesión con otra sesión abierta | T10, T17 | TC-020-011/033 |
 | CL-13 | Primer acceso con contraseña inicial o temporal | T3, T16 | TC-020-007/023 |
 

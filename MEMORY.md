@@ -1042,7 +1042,12 @@ aporte.
   `web/access.py` (guard, roles, CSRF, cabeceras, `next` local), 36 tests
   propios, suite **693/0/0**, revisor **APROBADO**, evidencia `t13-guard.md`.
   RF-12/RF-19/RF-7/RF-11 quedan parciales declarados; H2/H3/H4 diferidos a
-  T17/T18/T26. **T14 (login y bloqueo) siguiente**.
+  T17/T18/T26. **T14 ACEPTADA (2026-11-28)**: `login_service` con CSRF,
+  bloqueo antes de verificar, hash ficticio, D6 y limpieza oportunista; login
+  atómico (intento + sesión + auditoría en una transacción, B1 resuelto), 16
+  tests T14, suite **709/0/0**, revisor **APROBADO**, evidencia `t14-login.md`.
+  No bloqueantes: docstring de tests cita RF-1 y `insert_login_attempt` sin uso.
+  **T15 (ruta `/acceso` y formulario) siguiente**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
