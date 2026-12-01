@@ -196,3 +196,17 @@ py -3.14 -m pytest -q
 
 **Estado de la tarea: COMPLETADA — ACEPTADA FUNCIONALMENTE (2026-11-28).**
 Revisión técnica **APROBADA**; commit de cierre en `git log` (T14).
+
+## 8. Nota de mantenimiento (2026-12-01, H-1)
+
+Los dos tests de fallo de auditoría de `tests/test_hu_020_login_service.py`
+esperan ahora `AuditUnavailable` (y comprueban `__cause__`) en lugar de
+`RuntimeError`, porque `login_service` traduce el fallo de auditoría a esa
+excepción de dominio para que `/acceso` lo mapee a `503` (corrección H-1 de
+T15). Las aserciones de rollback y de ausencia de efectos no cambian.
+
+En la corrección de la re-revisión de T15 (2026-12-01) se añadió una prueba del
+helper `_write_login_audit` (auditoría de denegaciones `blocked`/`csrf_invalid`
+con `audit_service.write`), por lo que T14 pasa a **17 tests** (16 originales +
+1 nuevo de `write`). Esta nota no altera el estado histórico de T14
+(`COMPLETADA — ACEPTADA`).

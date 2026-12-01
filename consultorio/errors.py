@@ -38,6 +38,17 @@ class PersistenceUnavailable(Exception):
     """
 
 
+class AuditUnavailable(Exception):
+    """The audit write of a mutable action failed (Spec 020, RF-22).
+
+    This is a domain error, deliberately *not* an ``HTTPException`` and not
+    registered as a global error handler: the route that owns the mutable
+    action maps it to HTTP 503. It means the audit row could not be persisted,
+    so the business effect was rolled back and the operation must never be
+    presented as a business result (for example a successful login).
+    """
+
+
 def handle_not_found(exception: HTTPException) -> tuple[str, int]:
     return render_template("errors/404.html"), 404
 

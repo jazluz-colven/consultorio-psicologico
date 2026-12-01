@@ -33,10 +33,12 @@ Flow (plan §6.1):
    expired-session cleanup run; its failure is logged as a ``WARNING`` without
    PII and never breaks the login.
 7. Failure/success audit writes use ``audit_service.write_in_transaction`` on
-   the login transaction (plan §8.2). A failure propagates so T15 can map it to
-   ``503``; no success is reported without its audit row. The blocked and
-   invalid-CSRF denials have no business effect and keep using
-   ``audit_service.write`` (their own transaction).
+   the login transaction (plan §8.2). Any audit write failure (``write`` or
+   ``write_in_transaction``) is translated to ``AuditUnavailable`` preserving
+   the original exception as ``__cause__``, so T15 can map it to ``503`` while
+   the transaction rollback keeps no partial effect; no success is reported
+   without its audit row. The blocked and invalid-CSRF denials have no business
+   effect and keep using ``audit_service.write`` (their own transaction).
 
 No password, hash, token or CSRF value is stored in ``LoginResult`` or written
 to the logs (RNF-7). The dummy hash is computed once, lazily, and never printed.
@@ -49,6 +51,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from consultorio.config import Config
+from consultorio.errors import AuditUnavailable
 from consultorio.persistence.access_repository import (
     Account,
     DatabaseResource,
@@ -149,8 +152,10 @@ def _write_login_audit(
     """Write one ``login`` audit entry in its own transaction.
 
     Used by the denials that have no business effect (blocked and invalid
-    CSRF). Any write failure propagates (fail-closed for a mutable action,
-    RF-22).
+    CSRF). Any write failure is translated to ``AuditUnavailable`` (fail-closed
+    for a mutable action, RF-22) so T15 maps it to ``503`` instead of an
+    unexpected ``500``. The original exception is preserved as ``__cause__``;
+    its message, the username and the password are never logged here.
     """
     entry = _login_audit_entry(
         result=result,
@@ -161,7 +166,10 @@ def _write_login_audit(
     )
     if entry is None:
         return
-    audit_service.write(entry, database)
+    try:
+        audit_service.write(entry, database)
+    except Exception as exc:  # noqa: BLE001 - translate audit outage
+        raise AuditUnavailable("La auditoría no está disponible.") from exc
 
 
 def _write_login_audit_in_transaction(
@@ -176,7 +184,9 @@ def _write_login_audit_in_transaction(
     """Write one ``login`` audit entry on the caller's transaction.
 
     The caller owns commit/rollback, so a failing insert aborts the attempt and
-    —on success— the session too (RF-22, plan §6.1/§8.2).
+    —on success— the session too (RF-22, plan §6.1/§8.2). The failure is
+    translated to ``AuditUnavailable`` preserving its cause, so the rollback
+    happens and T15 maps it to ``503``. Atomicity and rollback are unchanged.
     """
     entry = _login_audit_entry(
         result=result,
@@ -187,7 +197,10 @@ def _write_login_audit_in_transaction(
     )
     if entry is None:
         return
-    audit_service.write_in_transaction(connection, entry)
+    try:
+        audit_service.write_in_transaction(connection, entry)
+    except Exception as exc:  # noqa: BLE001 - translate audit outage
+        raise AuditUnavailable("La auditoría no está disponible.") from exc
 
 
 def _cleanup_expired_sessions(
@@ -231,7 +244,8 @@ def authenticate(
 
     The function never raises for wrong credentials, an unknown account or an
     active block: it returns ``INVALID_CREDENTIALS`` or ``BLOCKED``. It does
-    propagate audit-write failures (RF-22) and invalid CSRF configuration
+    raise ``AuditUnavailable`` when its audit write fails (RF-22), leaving the
+    attempt/session rolled back, and propagates invalid CSRF configuration
     (blank secret) from ``csrf_service``. An empty identifier is treated as
     invalid credentials before any lookup, attempt or audit, because RF-16
     forbids an audit row without an identifiable actor.

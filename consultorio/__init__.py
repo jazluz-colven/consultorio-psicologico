@@ -24,6 +24,7 @@ def create_app(settings: Any = None) -> Flask:
     from consultorio.web.about import bp as about_bp
     from consultorio.web.admin import bp as admin_bp
     from consultorio.web.appointments import bp as appointments_bp
+    from consultorio.web.auth import bp as auth_bp
     from consultorio.web.cancellation import bp as cancellation_bp
     from consultorio.web.contact import bp as contact_bp
     from consultorio.web.home import bp as home_bp
@@ -34,6 +35,7 @@ def create_app(settings: Any = None) -> Flask:
     app.register_blueprint(about_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(appointments_bp)
+    app.register_blueprint(auth_bp)
     app.register_blueprint(cancellation_bp)
     app.register_blueprint(contact_bp)
     app.register_blueprint(home_bp)

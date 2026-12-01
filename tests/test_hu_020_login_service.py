@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from consultorio.errors import AuditUnavailable
 from consultorio.persistence import access_repository as repository
 from consultorio.persistence.database import Database, DatabaseTarget
 from consultorio.services import (
@@ -631,20 +632,59 @@ def test_login_result_is_frozen_and_has_no_password_field() -> None:
     assert "password" not in repr(result)
 
 
+def test_audit_failure_on_csrf_denial_uses_write_and_leaves_no_effects(
+    pg_database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_write_login_audit`` (the ``write`` helper) must fail closed too.
+
+    The blocked/invalid-CSRF denials have no business effect and audit with
+    ``audit_service.write``; a failure there is translated to
+    ``AuditUnavailable`` preserving the cause (H-1), so T15 maps it to ``503``.
+    This exercises the helper that the existing ``write_in_transaction`` tests
+    do not cover.
+    """
+    _create_account(pg_database)
+    original_error = RuntimeError("audit unavailable")
+
+    def _fail_audit(*args: object, **kwargs: object) -> int:
+        raise original_error
+
+    # Only the standalone ``write`` is forced to fail; an invalid CSRF reaches
+    # ``_write_login_audit`` before any credential check or attempt insert.
+    monkeypatch.setattr(login_service.audit_service, "write", _fail_audit)
+
+    with pytest.raises(AuditUnavailable) as excinfo:
+        _authenticate(
+            pg_database, csrf_token="invalid", csrf_cookie="invalid"
+        )
+
+    assert excinfo.value.__cause__ is original_error
+
+    # The invalid-CSRF denial has no business effect: nothing survives.
+    assert _count(pg_database, "login_attempts") == 0
+    assert _count(pg_database, "sessions") == 0
+    assert _count(pg_database, "audit_log") == 0
+
+
 def test_audit_failure_propagates_without_creating_a_session(
     pg_database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _create_account(pg_database)
+    original_error = RuntimeError("audit unavailable")
 
     def _fail_audit(*args: object, **kwargs: object) -> int:
-        raise RuntimeError("audit unavailable")
+        raise original_error
 
     monkeypatch.setattr(
         login_service.audit_service, "write_in_transaction", _fail_audit
     )
 
-    with pytest.raises(RuntimeError):
+    # H-1: the audit failure is translated to AuditUnavailable preserving the
+    # original exception as its cause, so T15 can map it to 503.
+    with pytest.raises(AuditUnavailable) as excinfo:
         _authenticate(pg_database, password=WRONG_PASSWORD)
+
+    assert excinfo.value.__cause__ is original_error
 
     # The attempt shares the transaction with its audit row: both are rolled
     # back, so no partial failure effect survives (RF-22, TC-020-030).
@@ -657,16 +697,20 @@ def test_audit_failure_on_success_rolls_back_attempt_and_session(
     pg_database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _create_account(pg_database)
+    original_error = RuntimeError("audit unavailable")
 
     def _fail_audit(*args: object, **kwargs: object) -> int:
-        raise RuntimeError("audit unavailable")
+        raise original_error
 
     monkeypatch.setattr(
         login_service.audit_service, "write_in_transaction", _fail_audit
     )
 
-    with pytest.raises(RuntimeError):
+    # H-1: the translated domain error preserves the original cause.
+    with pytest.raises(AuditUnavailable) as excinfo:
         _authenticate(pg_database)
+
+    assert excinfo.value.__cause__ is original_error
 
     # Attempt, session and audit are atomic: the audit failure leaves none of
     # them behind and the login is never reported as successful (RF-22).

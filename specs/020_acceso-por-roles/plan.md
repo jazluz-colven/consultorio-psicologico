@@ -626,7 +626,7 @@ def deny(reason: str, status: int) -> Response
 | `must_change_password` en POST | `403` | `No tienes acceso a esta sección.` (sin efectos) |
 | Credenciales incorrectas | `401` | `Usuario o contraseña incorrectos.` |
 | Bloqueo activo | `429` | `Demasiados intentos. Inténtalo de nuevo más tarde.` |
-| Error de persistencia en acción mutable | `503` | `No pudimos completar la operación. Inténtalo de nuevo.` |
+| Error de persistencia o auditoría en acción mutable | `503` | `No pudimos completar la operación. Inténtalo de nuevo.` |
 
 - Los literales viven en `consultorio/content/access_content.py` y su espejo en
   `tests/expected_content.py`. Cambiar uno exige PR de spec primero.
@@ -708,6 +708,14 @@ auditoría, se revierten el intento y —en el éxito— la sesión creada, y se
 propaga el error. La **única excepción de RF-22 sigue siendo el cierre de
 sesión** (§8.5); las lecturas internas no son acciones mutables y mantienen su
 auditoría best-effort (D8 no adoptada).
+
+> **Nota técnica — fallo de auditoría en login (H-1):** `login_service` traduce
+> cualquier fallo de `audit_service.write`/`write_in_transaction` a
+> `AuditUnavailable` (definido en `consultorio/errors.py`), preservando la causa.
+> La ruta `/acceso` mapea `PersistenceUnavailable` y `AuditUnavailable` a `503`
+> con `ACCESS_OPERATION_FAILED`, **sin** capturar `Exception` genérica. Coherente
+> con RF-22/CL-11 y TC-020-030: el login sigue siendo fail-closed y no deja
+> sesión, intento ni auditoría parciales.
 
 > **Alcance de `access_denied` (RF-16):** `write(entry)` audita las denegaciones
 > **con sesión identificable** (rol no autorizado, CSRF inválido y
@@ -1101,7 +1109,7 @@ La numeración se corresponde **exactamente** con `spec.md` (RF-1..RF-22).
 | RF-19 | Mensajes de denegación en español sin datos de terceros | T2, T13, T15, T18 | TC-020-002/022/024 |
 | RF-20 | Cambio obligatorio en primer acceso y tras reset | T3, T7, T8, T16, T22 | TC-020-007/023/039 |
 | RF-21 | Exactamente un rol por cuenta | T5, T7, T8 | TC-020-004/005 |
-| RF-22 | Fail-closed de auditoría en acciones mutables, incluido el login (excepción: cierre de sesión) | T12, T14, T17, T19 | TC-020-030/033 |
+| RF-22 | Fail-closed de auditoría en acciones mutables, incluido el login (excepción: cierre de sesión) | T12, T14, T15, T17, T19 | TC-020-030/033 |
 
 ### 15.2 RNF y casos límite
 
@@ -1135,7 +1143,7 @@ La numeración se corresponde **exactamente** con `spec.md`
 | CL-8 | Operación concurrente sobre la misma cita | T19 | TC-020-031/032 |
 | CL-9 | Fecha inválida, sin citas o cambio rápido de fecha | T24 | TC-020-040 |
 | CL-10 | Navegador sin cookies o con cookies bloqueadas | T9, T13, T15 | TC-020-022 |
-| CL-11 | Fallo de auditoría o de BD en una acción mutable (incluido login) | T12, T14, T19 | TC-020-030 |
+| CL-11 | Fallo de auditoría o de BD en una acción mutable (incluido login) | T12, T14, T15, T19 | TC-020-030 |
 | CL-12 | Cierre de una sesión con otra sesión abierta | T10, T17 | TC-020-011/033 |
 | CL-13 | Primer acceso con contraseña inicial o temporal | T3, T16 | TC-020-007/023 |
 

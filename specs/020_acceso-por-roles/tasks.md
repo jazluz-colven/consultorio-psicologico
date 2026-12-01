@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T14 completadas (T13 y T14 aceptadas); T15–T19 pendientes.**
+> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T15 completadas (T13–T15 aceptadas); T16–T19 pendientes.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -299,6 +299,9 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
   filas; **el éxito reinicia el conteo de fallos** contando solo los fallos
   posteriores al último `success` de la cuenta (D6 aprobada); un intento
   bloqueado no alarga ni reinicia la ventana.
+- **Nota H-1 (corrección):** el fallo de auditoría del login se propaga como
+  `AuditUnavailable` (`consultorio/errors.py`) para que T15 lo mapee a `503`; no
+  cambia la atomicidad ni el rollback.
 - **Pruebas:** TC-020-013, TC-020-014, TC-020-015, TC-020-016, TC-020-017,
   TC-020-018, TC-020-021 (parte de servicio), TC-020-030 (login), TC-020-035
   (invocación). **16 tests T14 PASS**.
@@ -309,8 +312,13 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 
 ### T15 — Ruta `/acceso` y formulario
 
+- **Estado:** COMPLETADA - ACEPTADA FUNCIONALMENTE (2026-12-01). Revisión
+  `@revisor` **APROBADO** tras H-1/H-2; 18 tests T15 (17 HTTP + 1 estática de
+  `auth.js`) y suite **728 PASS**. Evidencia:
+  `docs/evidencias/hu-020/t15-acceso.md`.
 - **Objetivo:** entrada real al sistema.
-- **Cubre:** RF-2, RF-3, RF-13, RF-19, RNF-2, RNF-12, CL-10, D3, D15.
+- **Cubre:** RF-2, RF-3, RF-13, RF-19, **RF-22 (parte HTTP de login)**, RNF-2,
+  RNF-12, CL-10, **CL-11 (parte HTTP de login)**, D3, D15.
 - **Alcance:** `web/auth.py` GET/POST `/acceso`; `templates/auth/login.html`
   (etiquetas, `csrf_field`, mensajes, estados); `static/js/auth.js` (evitar
   doble envío); `Set-Cookie` con `HttpOnly`/`SameSite`/`Secure`.
@@ -324,7 +332,12 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
   `PersistenceUnavailable` puede salir sin `no-store`/`no-referrer`; usar el
   blueprint protegido o pasar `methods=("GET","HEAD","OPTIONS")` y validar las
   cabeceras. No se cambia el default ni la API.
-- **Pruebas:** TC-020-013, TC-020-014, TC-020-019.
+- **Pruebas:** TC-020-013, TC-020-014, TC-020-021 (parte HTTP de login),
+  TC-020-030 (parte HTTP de login), TC-020-036 (cabeceras de `/acceso`).
+  TC-020-030 ya está cubierto en su parte de servicio por T14; T15 verifica el
+  mapeo HTTP.
+- **Nota H-2 (trazabilidad):** TC-020-019 corresponde al POST interno de T18;
+  T15 cubre el caso de login TC-020-021 (parte HTTP).
 - **Hecho cuando:** login correcto deja cookie y lleva a `/interno`; incorrecto
   muestra el literal y no crea sesión; el botón no se puede enviar dos veces.
 
@@ -583,7 +596,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 | Fase | Tareas | Estado |
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
-| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13 ACEPTADA; T14 ACEPTADA; T15–T19 pendientes |
+| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13–T15 ACEPTADAS; T16–T19 pendientes |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
@@ -593,7 +606,9 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   T6 494/0/0, T7 507/0/0, T8 521/0/0, T9 542/0/0, T10 554/0/0,
   T11 602/0/0, T12 657/0/0), **T13 ACEPTADA FUNCIONALMENTE (2026-11-26)** y
   **T14 ACEPTADA FUNCIONALMENTE (2026-11-28)**: B1 corregido, 16 tests T14 y
-  suite **709/0/0**, revisor **APROBADO**. T15–T19 pendientes.
+  suite **709/0/0**, revisor **APROBADO**. **T15 ACEPTADA FUNCIONALMENTE
+  (2026-12-01)**: H-1/H-2 corregidos, 18 tests T15 y suite **728/0/0**, revisor
+  **APROBADO**. T16–T19 pendientes.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación
@@ -603,5 +618,5 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 - **Decisiones:** **D6 aprobada** (el éxito reinicia el conteo de fallos) y
   **D8 no adoptada** (se mantiene el alcance de la spec: fail-closed solo en
   acciones mutables, RF-22; lecturas con auditoría best-effort y `WARNING`,
-  TC-020-043). Ninguna decisión queda pendiente ni bloquea T12/T13/T14.
+  TC-020-043). Ninguna decisión queda pendiente ni bloquea T12/T13/T14/T15.
 

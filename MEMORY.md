@@ -1047,7 +1047,12 @@ aporte.
   atómico (intento + sesión + auditoría en una transacción, B1 resuelto), 16
   tests T14, suite **709/0/0**, revisor **APROBADO**, evidencia `t14-login.md`.
   No bloqueantes: docstring de tests cita RF-1 y `insert_login_attempt` sin uso.
-  **T15 (ruta `/acceso` y formulario) siguiente**.
+  **T15 ACEPTADA (2026-12-01)**: `/acceso` GET/POST con CSRF, cookies
+  `HttpOnly`/`SameSite`/`Secure`, cabeceras `no-store`/`no-referrer`, doble envío
+  y mapeo `401/403/429/503`; H-1 (`AuditUnavailable`) y H-2 (TC-020-021)
+  corregidos; 18 tests T15 (17 HTTP + 1 estática), suite **728/0/0**, revisor
+  **APROBADO**, evidencia `t15-acceso.md`. Commit de cierre autorizado; sin push.
+  **T16 (cambio obligatorio de contraseña) siguiente.**
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

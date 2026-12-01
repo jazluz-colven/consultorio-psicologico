@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% macro csrf_field() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{%- endmacro %}
+
+{% block title %}{{ page_title }} — {{ view.brand_name }}{% endblock %}
+
+{% block content %}
+<article class="access">
+    <h1 class="access__title">{{ page_title }}</h1>
+
+    <div class="access__messages" aria-live="polite">
+        {% if error %}<p class="access__error" role="alert">{{ error }}</p>{% endif %}
+    </div>
+
+    <form class="access__form" method="post" action="{{ url_for('auth.login_submit') }}">
+        {{ csrf_field() }}
+
+        <p class="access__field">
+            <label class="access__label" for="username">{{ label_username }}</label>
+            <input class="access__input" id="username" name="username" type="text"
+                   autocomplete="username" autocapitalize="none" spellcheck="false"
+                   required value="{{ username }}" autofocus>
+        </p>
+
+        <p class="access__field">
+            <label class="access__label" for="password">{{ label_password }}</label>
+            <input class="access__input" id="password" name="password"
+                   type="password" autocomplete="current-password" required>
+        </p>
+
+        <p class="access__actions">
+            <button class="access__submit" type="submit">{{ login_button }}</button>
+        </p>
+    </form>
+</article>
+<script src="{{ url_for('static', filename='js/auth.js') }}"></script>
+{% endblock %}

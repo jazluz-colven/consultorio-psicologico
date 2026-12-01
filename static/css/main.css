@@ -1233,3 +1233,101 @@ button:focus-visible {
 .cancellation__back {
     margin: 2rem 0 0;
 }
+
+/* HU-020 — public access form (spec 020, T15).
+   Reuses the existing form primitives and the Serenidad Natural palette; no
+   new brand colours are introduced. */
+.access {
+    max-width: 28rem;
+    margin-inline: auto;
+}
+
+.access__title {
+    margin: 0 0 1.5rem;
+    color: var(--color-text);
+    font-size: 1.8rem;
+    text-wrap: balance;
+}
+
+.access__messages {
+    margin: 0 0 1rem;
+}
+
+.access__error {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    color: var(--color-accent-dark);
+    background-color: var(--color-background);
+    border: 1px solid var(--color-accent-dark);
+    border-radius: 8px;
+    font-weight: bold;
+    text-align: justify;
+    hyphens: none;
+}
+
+.access__form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+    padding: 1.5rem;
+    background-color: var(--color-secondary);
+    border-radius: 12px;
+}
+
+.access__field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0;
+}
+
+.access__label {
+    font-weight: bold;
+    color: var(--color-text);
+}
+
+.access__input {
+    padding: 0.6rem 0.75rem;
+    font-family: inherit;
+    font-size: 1rem;
+    color: var(--color-text);
+    background-color: var(--color-background);
+    border: 1px solid var(--color-primary-dark);
+    border-radius: 8px;
+}
+
+.access__input:focus-visible {
+    outline: 2px solid var(--color-text);
+    outline-offset: 2px;
+}
+
+.access__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0;
+}
+
+.access__submit {
+    padding: 0.7rem 1.4rem;
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: bold;
+    color: var(--color-background);
+    background-color: var(--color-primary-dark);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.access__submit:hover,
+.access__submit:focus {
+    background-color: var(--color-text);
+}
+
+.access__submit:disabled {
+    background-color: var(--color-support);
+    color: var(--color-text);
+    cursor: not-allowed;
+}
