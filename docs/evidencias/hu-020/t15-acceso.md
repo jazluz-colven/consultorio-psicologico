@@ -4,6 +4,8 @@ Estado: **COMPLETADA — ACEPTADA FUNCIONALMENTE (2026-12-01)**
 
 Fecha: 2026-12-01 · Rama: `main` · Punto de partida: `a4ed755` (T14 aceptada)
 Revisión técnica: `@revisor` **APROBADO** · Aceptación funcional: usuaria, 2026-12-01
+Validación visual: **PASS** (2026-12-01) — escritorio 1280×900 y móvil 390×844;
+capturas en esta carpeta.
 
 Alcance original: **solo el cierre de T15**. La implementación de T15 ya
 existía en el worktree (sin commit); en esa sesión únicamente se corrigió una
@@ -193,15 +195,39 @@ py -3.14 -m pytest -q
 - Suite completa: **728 PASS / 0 FAIL / 0 skip** (726 + 2 nuevas).
 - Sin `skip`, sin `xfail` y sin mocks de base de datos.
 
-## 6. Limitaciones y pendientes
+## 6. Validación visual (2026-12-01)
 
-- **Validación visual/navegador:** no se realizó E2E automatizada en esta
-  sesión; el servidor local quedó en marcha para revisión visual. La comprobación
-  E2E de login y del doble envío en navegador queda para T27 (demo y evidencias
-  visuales).
+Método: Chrome headless del sistema mediante `playwright-core` y
+`executablePath`; servidor local en `http://127.0.0.1:5000`. Escritorio
+1280×900 y móvil 390×844 con emulación de dispositivo (sin `--window-size`).
+
+| Comprobación | Resultado |
+|---|---|
+| Escritorio | **PASS** — sin overflow horizontal (`scrollWidth=1280`); tarjeta 504×387; fondo `#F7F3EA`, texto `#30454B`, botón `#3D5A4E`. |
+| Móvil 390 px | **PASS** — sin overflow (`scrollWidth=390`); tarjeta 354×387; cabecera y formulario legibles. |
+| Error de credenciales | **PASS** — `401`, literal «Usuario o contraseña incorrectos.», `role=alert`, usuario conservado y sin cookie de sesión. |
+| Estado enviando | **PASS** — botón `disabled`, `aria-busy=true`, formulario `aria-busy=true`; estilo `#E8D5B5`/`#30454B`, cursor `not-allowed`. |
+| Cookies | **PASS** — `consultorio_csrf` presente (`HttpOnly=false`, `SameSite=Lax`, `Path=/`); sin `consultorio_session` tras el error. |
+
+Evidencias:
+
+![Acceso en escritorio](t15-acceso-desktop.png)
+
+![Acceso en móvil de 390 px](t15-acceso-mobile.png)
+
+![Error de credenciales](t15-acceso-error-desktop.png)
+
+![Estado enviando](t15-acceso-enviando-desktop.png)
+
+## 7. Limitaciones y pendientes
+
+- **Validación visual:** realizada y documentada en §6. La comprobación E2E
+  funcional completa (login correcto contra backend real y doble envío real)
+  queda para T27 (demo y evidencias visuales).
 - `/interno` (T17) y `/cambio-obligatorio` (T16) aún no existen; T15 solo emite
   el `Location` correspondiente.
 - RF-7/RF-11 siguen **PENDIENTE E2E** (T23–T25).
 - T15 **ACEPTADA FUNCIONALMENTE** por la usuaria (2026-12-01), tras revisión
-  técnica **APROBADA**. Commit de cierre autorizado; sin push.
+  técnica **APROBADA** y validación visual **PASS**. Commit de cierre `b58703d`;
+  sin push.
 - Sin secretos, credenciales, DSN ni datos de pacientes en este informe.

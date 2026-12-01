@@ -1051,8 +1051,11 @@ aporte.
   `HttpOnly`/`SameSite`/`Secure`, cabeceras `no-store`/`no-referrer`, doble envío
   y mapeo `401/403/429/503`; H-1 (`AuditUnavailable`) y H-2 (TC-020-021)
   corregidos; 18 tests T15 (17 HTTP + 1 estática), suite **728/0/0**, revisor
-  **APROBADO**, evidencia `t15-acceso.md`. Commit de cierre autorizado; sin push.
-  **T16 (cambio obligatorio de contraseña) siguiente.**
+  **APROBADO**, evidencia `t15-acceso.md`. **Validación visual PASS
+  (2026-12-01)**: Chrome headless 1280×900/390×844, sin overflow; error `401`
+  literal, `role=alert`, cookies correctas y botón `disabled`/`aria-busy`;
+  capturas en `docs/evidencias/hu-020/`. Commit de cierre `b58703d`; sin push.
+  **T16 (cambio obligatorio de contraseña) autorizada el 2026-12-01.**
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

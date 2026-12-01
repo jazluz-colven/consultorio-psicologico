@@ -314,7 +314,8 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 
 - **Estado:** COMPLETADA - ACEPTADA FUNCIONALMENTE (2026-12-01). Revisión
   `@revisor` **APROBADO** tras H-1/H-2; 18 tests T15 (17 HTTP + 1 estática de
-  `auth.js`) y suite **728 PASS**. Evidencia:
+  `auth.js`) y suite **728 PASS**. Validación visual **PASS** (escritorio
+  1280×900 y móvil 390×844). Evidencia:
   `docs/evidencias/hu-020/t15-acceso.md`.
 - **Objetivo:** entrada real al sistema.
 - **Cubre:** RF-2, RF-3, RF-13, RF-19, **RF-22 (parte HTTP de login)**, RNF-2,
@@ -343,6 +344,7 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 
 ### T16 — Cambio obligatorio de contraseña
 
+- **Autorización:** usuaria, 2026-12-01.
 - **Objetivo:** bloquear el uso normal hasta cambiar la temporal.
 - **Cubre:** RF-13, RF-20, RNF-4, RNF-15, CL-13, D13.
 - **Alcance:** GET/POST `/cambio-obligatorio`; plantilla con política visible;
