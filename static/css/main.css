@@ -1331,3 +1331,25 @@ button:focus-visible {
     color: var(--color-text);
     cursor: not-allowed;
 }
+
+/* T16 — forced password change. The notice and the policy list reuse the
+   existing palette and the project's justified-text rule (no new copy, no new
+   brand colours). */
+.access__notice {
+    margin: 0 0 1rem;
+    color: var(--color-text);
+    text-align: justify;
+    hyphens: none;
+}
+
+.access__policy {
+    margin: 0;
+    padding-left: 1.25rem;
+    color: var(--color-text);
+    text-align: justify;
+    hyphens: none;
+}
+
+.access__policy li {
+    margin: 0.25rem 0;
+}

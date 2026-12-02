@@ -34,7 +34,7 @@ from consultorio.persistence.access_repository import (
     insert_session_in_transaction,
     revoke_account_sessions,
     revoke_session,
-    rotate_session,
+    rotate_session_in_transaction,
     touch,
     transaction_scope,
 )
@@ -182,6 +182,48 @@ def validate(
     )
 
 
+def rotate_in_transaction(
+    connection: Any,
+    old_token_hash: str,
+    *,
+    now: datetime | None = None,
+) -> CreatedSession | None:
+    """Rotate a live session on the caller's connection/transaction (T16).
+
+    Same token generation and stored values as ``rotate``, but the
+    ``UPDATE ... RETURNING`` runs on the caller's connection and the caller owns
+    the commit/rollback. The forced password change uses this so the new
+    password, ``must_change_password=FALSE``, the rotated token and the audit
+    row are committed or discarded together (RF-22, plan §3.3).
+
+    ``old_token_hash`` is the stored SHA-256 digest of the current session, not
+    the clear cookie value, so the service never needs the opaque token. The
+    rotation only succeeds for a session that is neither revoked nor absolutely
+    expired at ``now`` (``absolute_expires_at > now``); ``id``, ``account_id``,
+    ``created_at`` and ``absolute_expires_at`` are preserved while
+    ``last_seen_at`` becomes ``now``. Returns ``None`` without any effect when
+    the hash is empty, unknown, revoked or absolutely expired. The clear new
+    token is exposed only through ``CreatedSession.token`` (``repr=False``).
+    """
+    if not old_token_hash:
+        return None
+
+    instant = access_time.now_utc() if now is None else now
+    new_token = secrets.token_urlsafe(32)
+    new_csrf_token = secrets.token_urlsafe(32)
+    session = rotate_session_in_transaction(
+        connection,
+        old_token_hash,
+        hash_token(new_token),
+        new_csrf_token,
+        now=instant,
+    )
+    if session is None:
+        return None
+
+    return CreatedSession(token=new_token, session=session)
+
+
 def rotate(
     token: str | None,
     database: DatabaseResource,
@@ -207,24 +249,17 @@ def rotate(
     unknown, revoked or absolutely expired. The clear new token is exposed only
     through ``CreatedSession.token`` (``repr=False``); the old token stops
     validating and the new one validates (TC-020-012).
+
+    This public wrapper owns the transaction and delegates the write to
+    ``rotate_in_transaction`` so the observable contract is unchanged.
     """
     if not token:
         return None
 
-    instant = access_time.now_utc() if now is None else now
-    new_token = secrets.token_urlsafe(32)
-    new_csrf_token = secrets.token_urlsafe(32)
-    session = rotate_session(
-        hash_token(token),
-        hash_token(new_token),
-        new_csrf_token,
-        database,
-        now=instant,
-    )
-    if session is None:
-        return None
-
-    return CreatedSession(token=new_token, session=session)
+    with transaction_scope(database) as connection:
+        return rotate_in_transaction(
+            connection, hash_token(token), now=now
+        )
 
 
 def revoke(

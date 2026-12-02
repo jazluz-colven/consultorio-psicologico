@@ -47,7 +47,19 @@ from flask import (
 
 from consultorio.content import access_content
 from consultorio.errors import AuditUnavailable, PersistenceUnavailable
-from consultorio.services import csrf_service, login_service
+from consultorio.services import (
+    access_service,
+    audit_service,
+    csrf_service,
+    login_service,
+)
+from consultorio.services.access_service import (
+    CHANGE_SESSION_EXPIRED,
+    CHANGE_SUCCESS,
+    INVALID_CURRENT_PASSWORD,
+    PASSWORD_MISMATCH,
+)
+from consultorio.services.audit_service import AuditEntry
 from consultorio.services.home_service import get_home_view
 from consultorio.services.login_service import (
     BLOCKED,
@@ -55,7 +67,15 @@ from consultorio.services.login_service import (
     INVALID_CREDENTIALS,
     SUCCESS,
 )
-from consultorio.services.session_service import SESSION_COOKIE_NAME
+from consultorio.services.password_service import (
+    SAME_AS_INITIAL,
+    SAME_AS_USERNAME,
+    TOO_SHORT,
+)
+from consultorio.services.session_service import (
+    SESSION_COOKIE_NAME,
+    SessionContext,
+)
 from consultorio.web.access import current_session, deny
 from consultorio.web.persistence import get_database
 
@@ -64,10 +84,18 @@ bp = Blueprint("auth", __name__)
 #: Double-submit cookie used only by the login form (plan §5.1).
 CSRF_COOKIE_NAME: str = "consultorio_csrf"
 
-#: Contractual destinations (plan §7.2). ``/cambio-obligatorio`` is created by
-#: T16; this task only emits the ``Location`` header.
+#: Contractual destinations (plan §7.2).
 INTERNAL_PATH: str = "/interno"
 PASSWORD_CHANGE_PATH: str = "/cambio-obligatorio"
+
+#: Stable violation code -> contractual literal (plan §3.2/§7.3). No new copy.
+_VIOLATION_MESSAGES: dict[str, str] = {
+    INVALID_CURRENT_PASSWORD: access_content.ACCESS_INVALID_CREDENTIALS,
+    PASSWORD_MISMATCH: access_content.ACCESS_PASSWORD_MISMATCH,
+    TOO_SHORT: access_content.ACCESS_PASSWORD_TOO_SHORT,
+    SAME_AS_USERNAME: access_content.ACCESS_PASSWORD_SAME_AS_USERNAME,
+    SAME_AS_INITIAL: access_content.ACCESS_PASSWORD_SAME_AS_INITIAL,
+}
 
 
 def _csrf_secret() -> str:
@@ -120,6 +148,73 @@ def _render_login(
         path="/",
     )
     return response
+
+
+def _violation_messages(violations: tuple[str, ...]) -> list[str]:
+    """Map stable violation codes to the contractual literals, in order.
+
+    Every rejected rule is shown at once (plan §3.2). Unknown codes are ignored
+    rather than echoed, so the web layer can never render an internal code.
+    """
+    messages: list[str] = []
+    for code in violations:
+        message = _VIOLATION_MESSAGES.get(code)
+        if message is not None and message not in messages:
+            messages.append(message)
+    return messages
+
+
+def _render_change_password(
+    *,
+    csrf_token: str,
+    errors: list[str] | None = None,
+    status: int = 200,
+) -> Response:
+    """Render the forced change form with its policy and current CSRF token.
+
+    The session CSRF token is reused (it is rotated only on success); no new
+    cookie is issued and the password is never echoed back. The policy shows the
+    three existing contractual literals, so no new copy is introduced.
+    """
+    response = make_response(
+        render_template(
+            "auth/change_password.html",
+            view=get_home_view(),
+            page_title=access_content.ACCESS_PASSWORD_CHANGE_TITLE,
+            notice=access_content.ACCESS_PASSWORD_CHANGE_NOTICE,
+            label_current=access_content.ACCESS_LABEL_CURRENT_PASSWORD,
+            label_new=access_content.ACCESS_LABEL_NEW_PASSWORD,
+            label_repeat=access_content.ACCESS_LABEL_REPEAT_PASSWORD,
+            button=access_content.ACCESS_PASSWORD_CHANGE_BUTTON,
+            policy_too_short=access_content.ACCESS_PASSWORD_TOO_SHORT,
+            policy_same_as_username=access_content.ACCESS_PASSWORD_SAME_AS_USERNAME,
+            policy_same_as_initial=access_content.ACCESS_PASSWORD_SAME_AS_INITIAL,
+            errors=errors or [],
+            csrf_token=csrf_token,
+        )
+    )
+    response.status_code = status
+    return response
+
+
+def _audit_csrf_denial(context: SessionContext) -> None:
+    """Audit a CSRF denial with the identifiable actor (RF-16, RF-22).
+
+    The change route is outside the protected blueprint, so it mirrors the
+    guard: strict ``write``, no invented actor, no secret in the entry. A failed
+    insert propagates (the denial is never reported as successful without its
+    audit row).
+    """
+    audit_service.write(
+        AuditEntry(
+            action="access_denied",
+            result="denied",
+            reason="csrf_invalid",
+            actor_username=context.account.username,
+            actor_account_id=context.account.id,
+        ),
+        get_database(),
+    )
 
 
 @bp.after_request
@@ -239,3 +334,92 @@ def login_submit() -> Response:
 
     # Unknown outcome: fail closed without leaking anything.
     return deny("csrf_invalid", 403)
+
+
+@bp.get(PASSWORD_CHANGE_PATH)
+def password_change_form() -> Response:
+    """Show the forced change form while the account still has the mark.
+
+    No session -> ``401`` (the same body and link as the guard). A session
+    without ``must_change_password`` has nothing to change here and is sent to
+    ``/interno`` with ``303``. The form is rendered with the session CSRF token;
+    the route is intentionally **outside** the protected blueprint so the mark
+    cannot create a ``303 /cambio-obligatorio`` loop (N3).
+    """
+    context = current_session()
+    if context is None:
+        return deny("session_expired", 401)
+    if not context.account.must_change_password:
+        return redirect(INTERNAL_PATH, code=303)
+    return _render_change_password(csrf_token=context.session.csrf_token)
+
+
+@bp.post(PASSWORD_CHANGE_PATH)
+def password_change_submit() -> Response:
+    """Validate and apply the forced change, rotating the session atomically.
+
+    The session and the mark are checked first (``401``/``303``). An invalid
+    session CSRF is ``403`` and is audited like the guard. Every password rule
+    is evaluated at once; a violation re-renders the form with all contractual
+    messages and ``400``, changing nothing and auditing
+    ``password_change/failure``. A successful change sets the rotated session
+    cookie and redirects to ``/interno`` with ``303``. A persistence/audit
+    outage is fail-closed: the service already rolled back, the route answers
+    ``503`` with ``ACCESS_OPERATION_FAILED`` and no cookie, and only the
+    exception class is logged (never a password, hash or token).
+    """
+    context = current_session()
+    if context is None:
+        return deny("session_expired", 401)
+    if not context.account.must_change_password:
+        return redirect(INTERNAL_PATH, code=303)
+
+    provided_token = request.form.get("csrf_token")
+    if not csrf_service.validate_session_token(
+        context.session.csrf_token, provided_token
+    ):
+        _audit_csrf_denial(context)
+        return deny("csrf_invalid", 403)
+
+    try:
+        result = access_service.change_password(
+            context.account,
+            context.session.token_hash,
+            request.form.get("current_password", ""),
+            request.form.get("new_password", ""),
+            request.form.get("repeat_password", ""),
+            get_database(),
+        )
+    except (PersistenceUnavailable, AuditUnavailable) as exc:
+        current_app.logger.warning(
+            "Cambio de contraseña no completado por persistencia/auditoría "
+            "no disponible (error=%s).",
+            type(exc).__name__,
+        )
+        return _render_change_password(
+            csrf_token=context.session.csrf_token,
+            errors=[access_content.ACCESS_OPERATION_FAILED],
+            status=503,
+        )
+
+    if result.outcome == CHANGE_SUCCESS and result.session is not None:
+        response = redirect(INTERNAL_PATH, code=303)
+        response.set_cookie(
+            SESSION_COOKIE_NAME,
+            result.session.token,
+            httponly=True,
+            samesite="Lax",
+            secure=_cookie_secure(),
+            path="/",
+        )
+        return response
+
+    if result.outcome == CHANGE_SESSION_EXPIRED:
+        return deny("session_expired", 401)
+
+    # ``CHANGE_INVALID`` (or any unknown outcome) fails closed without effects.
+    return _render_change_password(
+        csrf_token=context.session.csrf_token,
+        errors=_violation_messages(result.violations),
+        status=400,
+    )

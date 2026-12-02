@@ -1055,7 +1055,14 @@ aporte.
   (2026-12-01)**: Chrome headless 1280×900/390×844, sin overflow; error `401`
   literal, `role=alert`, cookies correctas y botón `disabled`/`aria-busy`;
   capturas en `docs/evidencias/hu-020/`. Commit de cierre `b58703d`; sin push.
-  **T16 (cambio obligatorio de contraseña) autorizada el 2026-12-01.**
+  **T16 ACEPTADA (2026-12-02)**: `/cambio-obligatorio` GET/POST con CSRF,
+  cambio atómico de hash + `must_change_password` + rotación de la sesión
+  actual + auditoría (fail-closed, `503` y rollback), 19 tests T16 y suite
+  **747/0/0**, revisor **APROBADO**, evidencia `t16-cambio-obligatorio.md`.
+  Aceptada con rotación solo de la sesión actual; la revocación de otras
+  sesiones (`plan.md §4.3`) queda como decisión documental posterior. La
+  validación visual se difiere a T27. Sin commit ni push. **T17 pendiente de
+  autorización.**
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
