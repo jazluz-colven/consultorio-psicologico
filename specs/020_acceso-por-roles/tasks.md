@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17–T19 pendientes.**
+> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18–T19 pendientes.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -373,6 +373,7 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 
 ### T17 — Cierre de sesión y landing interna
 
+- **Autorización:** usuaria, 2026-12-02.
 - **Objetivo:** salir de forma segura y tener un destino sin panel.
 - **Cubre:** RF-1, RF-4, RF-12, RF-14, RF-22, CL-12, D15, D18.
 - **Alcance:** POST `/salir` (revocar → cookie `Max-Age=0` → auditoría
@@ -400,6 +401,14 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 - **Pruebas:** TC-020-033, TC-020-036.
 - **Hecho cuando:** tras `/salir` la cookie ya no valida y `/interno` exige
   sesión.
+- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-03) — PENDIENTE COMMIT. Revisor
+  **APROBADO**; 15 tests T17, regresión T15/T16/guard **73 PASS** y suite
+  **762/0/0**. Incluye H3/RF-19 (vía segura `/acceso` en el `403`) y D18
+  completo (fallo de resolución de sesión o de revocación: cookie borrada y
+  aviso existente). Evidencia:
+  `docs/evidencias/hu-020/t17-logout-interno.md`. La validación visual queda
+  para T27; el enlace operativo a 018 queda para T18/011. **Pendiente commit;
+  sin push.**
 
 ### T18 — Proteger el blueprint 018
 
@@ -604,7 +613,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 | Fase | Tareas | Estado |
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
-| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13–T16 ACEPTADAS; T17–T19 pendientes |
+| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13–T17 ACEPTADAS; T18–T19 pendientes |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
@@ -618,7 +627,9 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   (2026-12-01)**: H-1/H-2 corregidos, 18 tests T15 y suite **728/0/0**, revisor
   **APROBADO**. **T16 ACEPTADA FUNCIONALMENTE (2026-12-02)**: 19 tests T16 y
   suite **747/0/0**, revisor **APROBADO**; aceptada con rotación de la sesión
-  actual. T17–T19 pendientes.
+  actual. **T17 ACEPTADA FUNCIONALMENTE (2026-12-03)**: 15 tests T17, regresión
+  T15/T16/guard **73 PASS**, suite **762/0/0**, revisor **APROBADO**. Pendiente
+  commit; T18–T19 pendientes.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación

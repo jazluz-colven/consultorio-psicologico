@@ -1061,8 +1061,13 @@ aporte.
   **747/0/0**, revisor **APROBADO**, evidencia `t16-cambio-obligatorio.md`.
   Aceptada con rotación solo de la sesión actual; la revocación de otras
   sesiones (`plan.md §4.3`) queda como decisión documental posterior. La
-  validación visual se difiere a T27. Sin commit ni push. **T17 pendiente de
-  autorización.**
+  validación visual se difiere a T27. Commit T16 `3fc6ef9`; sin push.
+  **T17 ACEPTADA FUNCIONALMENTE (2026-12-03)**: logout `/salir` y landing
+  `/interno`, 15 tests T17, regresión T15/T16/guard **73 PASS**, suite
+  **762/0/0**, revisor **APROBADO**. Incluye H3/RF-19 (vía segura `/acceso` en
+  el `403`) y D18 completo (fallo de resolución de sesión o revocación: cookie
+  borrada + aviso existente). Evidencia `t17-logout-interno.md`; visual en T27,
+  enlace operativo a 018 en T18/011. **Pendiente commit; sin push.**
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

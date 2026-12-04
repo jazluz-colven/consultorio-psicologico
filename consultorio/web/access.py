@@ -272,10 +272,16 @@ def _redirect_to_password_change() -> Response:
 
 
 def _denial_body(status: int, message: str) -> str:
-    """Build the minimal denial HTML without extra templates (RF-19)."""
+    """Build the minimal denial HTML without extra templates (RF-19).
+
+    Both ``401`` and ``403`` offer the safe ``/acceso`` path (H3/RF-19): with no
+    session it renders the login form, and with a valid session it redirects to
+    ``/interno``, so the link can never leave the site or reveal a resource. The
+    contractual message literal is not changed.
+    """
     link = (
         f'<p><a href="/acceso">{access_content.ACCESS_LOGIN_BUTTON}</a></p>'
-        if status == 401
+        if status >= 400
         else ""
     )
     return (

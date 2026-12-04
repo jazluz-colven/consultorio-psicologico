@@ -39,6 +39,7 @@ from flask import (
     Blueprint,
     Response,
     current_app,
+    g,
     make_response,
     redirect,
     render_template,
@@ -52,6 +53,7 @@ from consultorio.services import (
     audit_service,
     csrf_service,
     login_service,
+    session_service,
 )
 from consultorio.services.access_service import (
     CHANGE_SESSION_EXPIRED,
@@ -60,7 +62,7 @@ from consultorio.services.access_service import (
     PASSWORD_MISMATCH,
 )
 from consultorio.services.audit_service import AuditEntry
-from consultorio.services.home_service import get_home_view
+from consultorio.services.home_service import find_nav_item, get_home_view
 from consultorio.services.login_service import (
     BLOCKED,
     CSRF_INVALID,
@@ -76,7 +78,7 @@ from consultorio.services.session_service import (
     SESSION_COOKIE_NAME,
     SessionContext,
 )
-from consultorio.web.access import current_session, deny
+from consultorio.web.access import current_session, deny, login_required
 from consultorio.web.persistence import get_database
 
 bp = Blueprint("auth", __name__)
@@ -85,8 +87,20 @@ bp = Blueprint("auth", __name__)
 CSRF_COOKIE_NAME: str = "consultorio_csrf"
 
 #: Contractual destinations (plan §7.2).
+LOGIN_PATH: str = "/acceso"
+LOGOUT_PATH: str = "/salir"
 INTERNAL_PATH: str = "/interno"
 PASSWORD_CHANGE_PATH: str = "/cambio-obligatorio"
+
+#: Fixed marker used by ``/salir`` to surface the D18 notice on the login page.
+LOGOUT_NOTICE_PARAM: str = "notice"
+LOGOUT_NOTICE_FAILED: str = "logout_failed"
+
+#: Only whitelisted markers map to an existing literal; user input is never
+#: echoed and no new copy is introduced (D18, RNF-7).
+_NOTICE_MESSAGES: dict[str, str] = {
+    LOGOUT_NOTICE_FAILED: access_content.ACCESS_OPERATION_FAILED,
+}
 
 #: Stable violation code -> contractual literal (plan §3.2/§7.3). No new copy.
 _VIOLATION_MESSAGES: dict[str, str] = {
@@ -116,6 +130,7 @@ def _render_login(
     *,
     username: str = "",
     error: str | None = None,
+    notice: str | None = None,
     status: int = 200,
 ) -> Response:
     """Render the login form with a fresh CSRF token and its nonce cookie.
@@ -135,6 +150,7 @@ def _render_login(
             login_button=access_content.ACCESS_LOGIN_BUTTON,
             username=username,
             error=error,
+            notice=notice,
             csrf_token=token.token,
         )
     )
@@ -241,7 +257,9 @@ def login_form() -> Response:
             else INTERNAL_PATH
         )
         return redirect(target, code=303)
-    return _render_login()
+    # Only a whitelisted fixed marker is shown; anything else is ignored.
+    notice = _NOTICE_MESSAGES.get(request.args.get(LOGOUT_NOTICE_PARAM, ""))
+    return _render_login(notice=notice)
 
 
 @bp.post("/acceso")
@@ -423,3 +441,139 @@ def password_change_submit() -> Response:
         errors=_violation_messages(result.violations),
         status=400,
     )
+
+
+def _delete_session_cookie(response: Response) -> None:
+    """Expire the session cookie on the client with the same attributes.
+
+    ``HttpOnly``, ``SameSite=Lax``, ``Path=/`` and the configured ``Secure``
+    flag mirror the cookie written on login, and no ``Domain`` is set, so the
+    browser removes exactly the cookie this application created (RF-4, NRF-2).
+    """
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        "",
+        max_age=0,
+        expires=0,
+        httponly=True,
+        samesite="Lax",
+        secure=_cookie_secure(),
+        path="/",
+    )
+
+
+def _logout_failed_response() -> Response:
+    """Return the D18 response when the logout cannot be completed server-side.
+
+    The cookie is expired and the login page is reached with the fixed
+    ``logout_failed`` marker, so the existing ``ACCESS_OPERATION_FAILED`` literal
+    is shown. No audit is written: the failure is not a success and, when the
+    session could not even be resolved, there is no identifiable actor (D18,
+    RF-16, RF-22).
+    """
+    response = redirect(
+        f"{LOGIN_PATH}?{LOGOUT_NOTICE_PARAM}={LOGOUT_NOTICE_FAILED}",
+        code=303,
+    )
+    _delete_session_cookie(response)
+    return response
+
+
+@bp.get(INTERNAL_PATH)
+@login_required(methods=("GET", "HEAD", "OPTIONS"))
+def internal_home() -> Response:
+    """Render the minimal internal landing for a fully authorized session.
+
+    The route is protected by the shared guard, so it is ``401`` without a
+    session, ``303 /cambio-obligatorio`` while the mark is active and ``403``
+    for a role outside the internal set. It shows only the session-scoped
+    logout form (with the session CSRF token) and a safe link home; it never
+    lists patients or appointments, which belong to the Spec 018 management
+    area (D15).
+    """
+    context: SessionContext = g.access_session
+    view = get_home_view()
+    home_item = find_nav_item("/") or view.nav[0]
+    return make_response(
+        render_template(
+            "auth/internal_home.html",
+            view=view,
+            page_title=access_content.ACCESS_PAGE_TITLE,
+            logout_button=access_content.ACCESS_LOGOUT_BUTTON,
+            home_label=home_item.label,
+            home_url=home_item.url,
+            csrf_token=context.session.csrf_token,
+        )
+    )
+
+
+@bp.post(LOGOUT_PATH)
+def logout() -> Response:
+    """Revoke the current session, delete its cookie and audit the logout.
+
+    ``/salir`` intentionally lives in the public ``auth`` blueprint (outside the
+    protected one) so it stays usable while ``must_change_password`` is active
+    (N3). It resolves the cookie with the shared guard. A missing session is
+    ``401``; an invalid session CSRF is ``403`` audited as ``csrf_invalid`` with
+    the identifiable actor.
+
+    Only the **current** session is revoked (RF-4, CL-12). The audit is the
+    only RF-22 best-effort exception: if it fails, the revocation and the cookie
+    deletion still happen and a warning without secrets is logged. If the
+    database cannot resolve the session or revoke it (D18), the cookie is still
+    deleted, no false success audit is written, and the redirect carries the
+    fixed ``logout_failed`` marker so the login page shows the existing
+    ``ACCESS_OPERATION_FAILED`` literal. The session cookie is expired with the
+    same attributes it was created with.
+    """
+    try:
+        context = current_session()
+    except PersistenceUnavailable as exc:
+        # The session could not even be resolved, so there is no identifiable
+        # actor and no real success to audit (D18, RF-16, RF-22). Only the
+        # exception class is logged: never the message, DSN, token or CSRF.
+        current_app.logger.warning(
+            "Cierre de sesión no completado al resolver la sesión (error=%s).",
+            type(exc).__name__,
+        )
+        return _logout_failed_response()
+
+    if context is None:
+        return deny("session_expired", 401)
+
+    provided_token = request.form.get("csrf_token")
+    if not csrf_service.validate_session_token(
+        context.session.csrf_token, provided_token
+    ):
+        _audit_csrf_denial(context)
+        return deny("csrf_invalid", 403)
+
+    revoke_failed = False
+    try:
+        session_service.revoke(context.session.id, get_database())
+    except Exception as exc:  # noqa: BLE001 - D18: never block the logout
+        revoke_failed = True
+        # Only the class is logged: never the message, token or exception data.
+        current_app.logger.warning(
+            "Cierre de sesión no completado en servidor (error=%s).",
+            type(exc).__name__,
+        )
+
+    if not revoke_failed:
+        # RF-22 best-effort: a failed audit must not undo the revocation.
+        audit_service.write_best_effort(
+            AuditEntry(
+                action="logout",
+                result="success",
+                actor_username=context.account.username,
+                actor_account_id=context.account.id,
+            ),
+            get_database(),
+        )
+
+    if revoke_failed:
+        return _logout_failed_response()
+
+    response = redirect(LOGIN_PATH, code=303)
+    _delete_session_cookie(response)
+    return response

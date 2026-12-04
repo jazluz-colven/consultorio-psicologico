@@ -11,6 +11,7 @@
     <h1 class="access__title">{{ page_title }}</h1>
 
     <div class="access__messages" aria-live="polite">
+        {% if notice %}<p class="access__notice">{{ notice }}</p>{% endif %}
         {% if error %}<p class="access__error" role="alert">{{ error }}</p>{% endif %}
     </div>
 

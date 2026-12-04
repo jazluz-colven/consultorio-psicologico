@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}{{ page_title }} — {{ view.brand_name }}{% endblock %}
+
+{% block content %}
+<article class="access">
+    <h1 class="access__title">{{ page_title }}</h1>
+
+    <p class="access__actions">
+        <a href="{{ home_url }}">{{ home_label }}</a>
+    </p>
+
+    <form class="access__form" method="post" action="{{ url_for('auth.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <p class="access__actions">
+            <button class="access__submit" type="submit">{{ logout_button }}</button>
+        </p>
+    </form>
+</article>
+{% endblock %}
