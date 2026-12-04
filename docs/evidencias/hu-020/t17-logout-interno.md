@@ -3,7 +3,7 @@
 Estado: **ACEPTADA FUNCIONALMENTE (2026-12-03)**. Implementación **PASS**
 (2026-12-02; corrección D18 2026-12-03). Revisión técnica: **APROBADO**; los dos
 hallazgos no bloqueantes se corrigieron. Aceptación funcional: usuaria,
-2026-12-03. **Pendiente commit de cierre; sin push.**
+2026-12-03. **Commit de cierre `8074547`; sin push.**
 
 Fecha: 2026-12-02 (corrección 2026-12-03) · Rama: `main` · Punto de partida:
 `3fc6ef9` (T16 aceptada). Autorización: usuaria, 2026-12-02.
@@ -182,5 +182,5 @@ tras corregir el D18 y la evidencia, **APROBADO** en la revisión acotada final.
   `spec.md` y `plan.md` no se tocaron.
 - Recuentos actualizados tras la corrección: T17 **15 PASS**, regresión
   T15/T16/guard **73 PASS**, suite completa **762 PASS**.
-- Aceptación funcional registrada el **2026-12-03**. Pendiente commit de
-  cierre; sin push; no se implementó T18.
+- Aceptación funcional registrada el **2026-12-03**. Commit de cierre
+  `8074547`; sin push; no se implementó T18.

@@ -1067,7 +1067,7 @@ aporte.
   **762/0/0**, revisor **APROBADO**. Incluye H3/RF-19 (vía segura `/acceso` en
   el `403`) y D18 completo (fallo de resolución de sesión o revocación: cookie
   borrada + aviso existente). Evidencia `t17-logout-interno.md`; visual en T27,
-  enlace operativo a 018 en T18/011. **Pendiente commit; sin push.**
+  enlace operativo a 018 en T18/011. **Commit `8074547`; sin push.**
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

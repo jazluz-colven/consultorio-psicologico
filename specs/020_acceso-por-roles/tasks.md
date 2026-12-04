@@ -401,14 +401,13 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 - **Pruebas:** TC-020-033, TC-020-036.
 - **Hecho cuando:** tras `/salir` la cookie ya no valida y `/interno` exige
   sesión.
-- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-03) — PENDIENTE COMMIT. Revisor
-  **APROBADO**; 15 tests T17, regresión T15/T16/guard **73 PASS** y suite
-  **762/0/0**. Incluye H3/RF-19 (vía segura `/acceso` en el `403`) y D18
+- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-03) — COMMIT `8074547`; sin
+  push. Revisor **APROBADO**; 15 tests T17, regresión T15/T16/guard **73 PASS**
+  y suite **762/0/0**. Incluye H3/RF-19 (vía segura `/acceso` en el `403`) y D18
   completo (fallo de resolución de sesión o de revocación: cookie borrada y
   aviso existente). Evidencia:
   `docs/evidencias/hu-020/t17-logout-interno.md`. La validación visual queda
-  para T27; el enlace operativo a 018 queda para T18/011. **Pendiente commit;
-  sin push.**
+  para T27; el enlace operativo a 018 queda para T18/011.
 
 ### T18 — Proteger el blueprint 018
 
@@ -628,8 +627,8 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   **APROBADO**. **T16 ACEPTADA FUNCIONALMENTE (2026-12-02)**: 19 tests T16 y
   suite **747/0/0**, revisor **APROBADO**; aceptada con rotación de la sesión
   actual. **T17 ACEPTADA FUNCIONALMENTE (2026-12-03)**: 15 tests T17, regresión
-  T15/T16/guard **73 PASS**, suite **762/0/0**, revisor **APROBADO**. Pendiente
-  commit; T18–T19 pendientes.
+  T15/T16/guard **73 PASS**, suite **762/0/0**, revisor **APROBADO**. Commit
+  `8074547`; sin push. T18–T19 pendientes.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación
