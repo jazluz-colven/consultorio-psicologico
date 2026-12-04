@@ -1,11 +1,24 @@
-"""HU-018 admin routes — T3 (spec 018).
+"""Spec 018 admin routes protected by Spec 020 session/role/CSRF (T18).
 
-Covers the token guard (TC-018-001), the detail view with its mandatory
-summary and both forms (TC-018-002), the missing reference (TC-018-003), the
-delegated cancellation (TC-018-004) and the RF-7 submit guard (TC-018-013).
+Covers the adapted Spec 018 scenarios (detail with its mandatory summary and
+both forms, missing reference, delegated cancellation, reschedule, double POST
+and the RF-7 submit guard) plus TC-020-025..028:
 
-The token is a fixed test value in a local ``TempConfig``; the real token only
-lives in the environment (spec 018 RNF).
+* anonymous requests are ``401`` with ``ACCESS_SESSION_EXPIRED`` and a safe
+  ``/acceso`` link; ``must_change_password`` redirects ``GET`` and rejects
+  ``POST``; both internal roles get ``200``;
+* the detail is reachable with a real session, both forms carry the session
+  ``csrf_token`` and no ``admin_token`` exists anywhere; the old ``?token=`` and
+  ``X-Admin-Token`` do not authorize without a session nor replace CSRF;
+* cancellation keeps the 010/018 literals and rules, and a missing/foreign CSRF
+  is a ``403`` with an ``access_denied/denied`` ``csrf_invalid`` audit row and no
+  cancellation;
+* reschedule keeps the 018 rules (patient copy, new appointment, previous
+  cancellation, conflict).
+
+Everything runs against the real PostgreSQL schema from ``pg_target``: no
+database mocks. Only the pre-existing ``automation_service``/``admin`` service
+mocks used by the 018 suite are kept, and they never replace persistence.
 """
 
 import re
@@ -16,6 +29,7 @@ import pytest
 
 from consultorio import DATABASE_EXTENSION_KEY
 from consultorio.config import Config
+from consultorio.content import access_content
 from consultorio.content import admin_content as ac
 from consultorio.content.appointment_content import (
     BOOKING_HOURS,
@@ -24,13 +38,14 @@ from consultorio.content.appointment_content import (
     STATUS_CONFIRMED_LABEL,
 )
 from consultorio.content.services_catalog import SERVICES_CATALOG
+from consultorio.persistence import access_repository
 from consultorio.persistence import appointments_repository as repository
 from consultorio.persistence.appointments_repository import Appointment
-from consultorio.services import automation_service
+from consultorio.services import audit_service, automation_service, session_service
 from consultorio.services.email_service import format_spanish_date
+from consultorio.services.session_service import SESSION_COOKIE_NAME
 from consultorio.web import admin as admin_module
 
-TOKEN = "test-admin-token"
 SERVICE_KEY = "nutrition"
 SERVICE_NAME = str(SERVICES_CATALOG[SERVICE_KEY]["name"])
 DOCUMENT_NUMBER = "1234567890"
@@ -50,6 +65,32 @@ def _future_weekday() -> str:
 
 def _database(app):
     return app.extensions[DATABASE_EXTENSION_KEY]
+
+
+def _make_account(
+    app,
+    username: str = "psicologa",
+    role: str = "psychologist",
+    *,
+    must_change_password: bool = False,
+):
+    return access_repository.insert_account(
+        username,
+        role,
+        "hash-not-a-real-password",
+        _database(app),
+        must_change_password=must_change_password,
+    )
+
+
+def _make_session(app, account):
+    return session_service.create(
+        account, _database(app), absolute_seconds=28800
+    )
+
+
+def _authorize(client, created) -> None:
+    client.set_cookie(SESSION_COOKIE_NAME, created.token)
 
 
 def _insert_appointment(app, slot: str = "09:00") -> Appointment:
@@ -85,32 +126,74 @@ def _event_counts(app) -> dict[str, int]:
 
 
 def _reschedule_data(
+    csrf_token: str,
     booking_date: str | None = None,
     slot: str = "10:00",
     service: str = SERVICE_KEY,
 ) -> dict[str, str]:
     return {
-        "admin_token": TOKEN,
+        "csrf_token": csrf_token,
         "service": service,
         "date": booking_date or _future_weekday(),
         "time": slot,
     }
 
 
-def _assert_denied(response, forbidden: tuple[str, ...]) -> None:
-    assert response.status_code == 403
-    html = response.get_data(as_text=True)
-    assert ac.ADMIN_ACCESS_DENIED in html
+def _audit_rows(app) -> list:
+    return audit_service.query(_database(app), limit=1000)
+
+
+def _assert_headers(response) -> None:
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["Referrer-Policy"] == "no-referrer"
+
+
+def _assert_denied(
+    response,
+    *,
+    status: int,
+    message: str,
+    forbidden: tuple[str, ...],
+) -> None:
+    assert response.status_code == status
+    html = response.get_data(as_text=True)
+    assert message in html
+    assert "/acceso" in html
+    _assert_headers(response)
     for value in forbidden:
         assert value not in html, value
+
+
+def _assert_denial_audit(app, *, reason: str, account) -> None:
+    rows = _audit_rows(app)
+    assert len(rows) == 1
+    entry = rows[0]
+    assert entry.action == "access_denied"
+    assert entry.result == "denied"
+    assert entry.reason == reason
+    assert entry.actor_username == account.username
+    assert entry.actor_account_id == account.id
+
+
+def _assert_latest_denial_audit(app, *, reason: str, account) -> None:
+    """Check the newest denial row when several denials share one test.
+
+    ``audit_service.query`` returns newest first (``occurred_at DESC, id DESC``),
+    so ``rows[0]`` is the row just written by the guard.
+    """
+    rows = _audit_rows(app)
+    assert rows, "expected at least one audit row"
+    entry = rows[0]
+    assert entry.action == "access_denied"
+    assert entry.result == "denied"
+    assert entry.reason == reason
+    assert entry.actor_username == account.username
+    assert entry.actor_account_id == account.id
 
 
 @pytest.fixture()
 def admin_app(app):
     app.config.update(
-        CONSULTORIO_ADMIN_TOKEN=TOKEN,
         AUTOMATION_WEBHOOK_URL="",
         AUTOMATION_WEBHOOK_AUTH_HEADER="",
     )
@@ -122,116 +205,73 @@ def admin_client(admin_app):
     return admin_app.test_client()
 
 
-def test_tc_018_001_token_ausente_incorrecto_none_no_ascii_y_config_vacia(
+# ---------------------------------------------------------------------------
+# Adapted Spec 018 coverage (now with a real session and CSRF)
+# ---------------------------------------------------------------------------
+
+
+def test_tc_018_002_get_detalle_con_sesion_resumen_formularios_y_cancelada(
     admin_app, admin_client
 ) -> None:
-    created = _insert_appointment(admin_app)
-    detail_path = f"/admin/citas/{created.id}"
-    cancel_path = f"/admin/citas/{created.id}/cancelar"
-    forbidden = (
-        PATIENT_NAME,
-        PATIENT_EMAIL,
-        PATIENT_PHONE,
-        DOCUMENT_NUMBER,
-        SERVICE_NAME,
-        created.time,
-        format_spanish_date(created.date),
-    )
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
 
-    denied_cases = (
-        ("get", {"path": detail_path}),
-        ("get", {"path": detail_path, "headers": {"X-Admin-Token": "wrong"}}),
-        ("get", {"path": detail_path, "query_string": {"token": ""}}),
-        ("get", {"path": detail_path, "query_string": {"token": "wrong"}}),
-        ("get", {"path": detail_path, "query_string": {"token": "ñ"}}),
-        ("post", {"path": cancel_path}),
-        ("post", {"path": cancel_path, "headers": {"X-Admin-Token": "wrong"}}),
-        ("post", {"path": cancel_path, "data": {"admin_token": ""}}),
-        ("post", {"path": cancel_path, "data": {"admin_token": "wrong"}}),
-        ("post", {"path": cancel_path, "data": {"admin_token": "ñ"}}),
-        # D2: ?token= is accepted on GET only; a POST ignores it.
-        ("post", {"path": cancel_path, "query_string": {"token": TOKEN}}),
-    )
-    for method, kwargs in denied_cases:
-        _assert_denied(getattr(admin_client, method)(**kwargs), forbidden)
-
-    # An empty configured token disables the surface, even with the right text.
-    admin_app.config["CONSULTORIO_ADMIN_TOKEN"] = ""
-    try:
-        _assert_denied(
-            admin_client.get(detail_path, headers={"X-Admin-Token": TOKEN}),
-            forbidden,
-        )
-        _assert_denied(
-            admin_client.post(cancel_path, data={"admin_token": TOKEN}),
-            forbidden,
-        )
-    finally:
-        admin_app.config["CONSULTORIO_ADMIN_TOKEN"] = TOKEN
-
-    # No cancellation happened while rejecting every request.
-    current = repository.get_appointment_by_id(
-        created.id, _database(admin_app)
-    )
-    assert current is not None
-    assert current.status == "confirmed"
-
-
-def test_tc_018_002_get_detalle_con_token_resumen_formularios_y_cancelada(
-    admin_app, admin_client
-) -> None:
     created = _insert_appointment(admin_app)
     path = f"/admin/citas/{created.id}"
 
-    for response in (
-        admin_client.get(path, headers={"X-Admin-Token": TOKEN}),
-        admin_client.get(path, query_string={"token": TOKEN}),
-    ):
-        assert response.status_code == 200
-        html = response.get_data(as_text=True)
+    response = admin_client.get(path)
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
 
-        # Mandatory summary (RF-2).
-        assert PATIENT_NAME in html
-        assert SERVICE_NAME in html
-        assert format_spanish_date(created.date) in html
-        assert created.time in html
-        assert STATUS_CONFIRMED_LABEL in html
-        assert ac.ADMIN_LABEL_PATIENT in html
-        assert ac.ADMIN_LABEL_SUMMARY in html
+    # Mandatory summary (RF-2).
+    assert PATIENT_NAME in html
+    assert SERVICE_NAME in html
+    assert format_spanish_date(created.date) in html
+    assert created.time in html
+    assert STATUS_CONFIRMED_LABEL in html
+    assert ac.ADMIN_LABEL_PATIENT in html
+    assert ac.ADMIN_LABEL_SUMMARY in html
 
-        # Both forms with their contractual copy and hidden token.
-        assert "admin__cancel-form" in html
-        assert "admin__reschedule-form" in html
-        assert ac.ADMIN_CANCEL_NOTICE in html
-        assert ac.ADMIN_CANCEL_BUTTON in html
-        assert ac.ADMIN_RESCHEDULE_NOTICE in html
-        assert ac.ADMIN_RESCHEDULE_BUTTON in html
-        hidden = re.search(
-            r'<input(?=[^>]*\btype="hidden")'
-            r'(?=[^>]*\bname="admin_token")[^>]*>',
-            html,
-        )
-        assert hidden is not None
-        assert f'value="{TOKEN}"' in hidden.group(0)
+    # Both forms with their contractual copy and the session CSRF field.
+    assert "admin__cancel-form" in html
+    assert "admin__reschedule-form" in html
+    assert ac.ADMIN_CANCEL_NOTICE in html
+    assert ac.ADMIN_CANCEL_BUTTON in html
+    assert ac.ADMIN_RESCHEDULE_NOTICE in html
+    assert ac.ADMIN_RESCHEDULE_BUTTON in html
 
-        # The reschedule form is fed by the real catalog and the 14 hours.
-        for item in SERVICES_CATALOG.values():
-            assert str(item["name"]) in html
-        for hour in BOOKING_HOURS:
-            assert f'value="{hour}"' in html
+    csrf_inputs = re.findall(
+        r'<input(?=[^>]*\btype="hidden")'
+        r'(?=[^>]*\bname="csrf_token")[^>]*>',
+        html,
+    )
+    assert len(csrf_inputs) == 2
+    for csrf_input in csrf_inputs:
+        assert f'value="{created_session.session.csrf_token}"' in csrf_input
+    assert "admin_token" not in html
 
-        date_input = re.search(r'<input[^>]*\btype="date"[^>]*>', html)
-        assert date_input is not None
-        assert 'name="date"' in date_input.group(0)
+    # RF-19: a safe way back to the internal landing.
+    assert 'href="/interno"' in html
+    assert ac.ADMIN_BACK_BUTTON in html
 
-        assert response.headers["Cache-Control"] == "no-store"
-        assert response.headers["Referrer-Policy"] == "no-referrer"
+    # The reschedule form is fed by the real catalog and the 14 hours.
+    for item in SERVICES_CATALOG.values():
+        assert str(item["name"]) in html
+    for hour in BOOKING_HOURS:
+        assert f'value="{hour}"' in html
+
+    date_input = re.search(r'<input[^>]*\btype="date"[^>]*>', html)
+    assert date_input is not None
+    assert 'name="date"' in date_input.group(0)
+
+    _assert_headers(response)
 
     # A cancelled appointment keeps the summary but loses the operative forms.
     repository.update_appointment_status(
         created.id, STATUS_CANCELLED, _database(admin_app)
     )
-    cancelled = admin_client.get(path, headers={"X-Admin-Token": TOKEN})
+    cancelled = admin_client.get(path)
     assert cancelled.status_code == 200
     html = cancelled.get_data(as_text=True)
     assert STATUS_CANCELLED_LABEL in html
@@ -242,13 +282,15 @@ def test_tc_018_002_get_detalle_con_token_resumen_formularios_y_cancelada(
 
 
 def test_tc_018_003_cita_inexistente_404(admin_app, admin_client) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
     responses = (
-        admin_client.get(
-            f"/admin/citas/{MISSING_ID}", headers={"X-Admin-Token": TOKEN}
-        ),
+        admin_client.get(f"/admin/citas/{MISSING_ID}"),
         admin_client.post(
             f"/admin/citas/{MISSING_ID}/cancelar",
-            data={"admin_token": TOKEN},
+            data={"csrf_token": created_session.session.csrf_token},
         ),
     )
 
@@ -256,38 +298,32 @@ def test_tc_018_003_cita_inexistente_404(admin_app, admin_client) -> None:
         assert response.status_code == 404
         html = response.get_data(as_text=True)
         assert ac.ADMIN_APPOINTMENT_NOT_FOUND in html
-        assert ac.ADMIN_ACCESS_DENIED not in html
-        assert response.headers["Cache-Control"] == "no-store"
-        assert response.headers["Referrer-Policy"] == "no-referrer"
+        assert access_content.ACCESS_DENIED not in html
+        _assert_headers(response)
 
 
-def test_tc_018_004_post_cancelar_con_cabecera_y_con_campo_oculto(
-    admin_app, admin_client
-) -> None:
-    with_header = _insert_appointment(admin_app, "08:00")
-    with_field = _insert_appointment(admin_app, "08:30")
+def test_tc_018_004_post_cancelar_con_sesion(admin_app, admin_client) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
 
-    header_response = admin_client.post(
-        f"/admin/citas/{with_header.id}/cancelar",
-        headers={"X-Admin-Token": TOKEN},
-    )
-    assert header_response.status_code == 200
-    header_html = header_response.get_data(as_text=True)
-    assert ac.ADMIN_CANCEL_SUCCESS in header_html
-    assert ac.ADMIN_MSG_ALREADY_CANCELLED not in header_html
-    assert header_response.headers["Cache-Control"] == "no-store"
-    assert header_response.headers["Referrer-Policy"] == "no-referrer"
+    first = _insert_appointment(admin_app, "08:00")
+    second = _insert_appointment(admin_app, "08:30")
 
-    field_response = admin_client.post(
-        f"/admin/citas/{with_field.id}/cancelar",
-        data={"admin_token": TOKEN},
-    )
-    assert field_response.status_code == 200
-    field_html = field_response.get_data(as_text=True)
-    assert ac.ADMIN_CANCEL_SUCCESS in field_html
-    assert ac.ADMIN_MSG_ALREADY_CANCELLED not in field_html
+    for appointment in (first, second):
+        response = admin_client.post(
+            f"/admin/citas/{appointment.id}/cancelar",
+            data={"csrf_token": created_session.session.csrf_token},
+        )
+        assert response.status_code == 200
+        html = response.get_data(as_text=True)
+        assert ac.ADMIN_CANCEL_SUCCESS in html
+        assert ac.ADMIN_MSG_ALREADY_CANCELLED not in html
+        # RF-19: the result page also links back to the safe internal landing.
+        assert 'href="/interno"' in html
+        assert ac.ADMIN_BACK_BUTTON in html
+        _assert_headers(response)
 
-    for appointment in (with_header, with_field):
         current = repository.get_appointment_by_id(
             appointment.id, _database(admin_app)
         )
@@ -296,8 +332,8 @@ def test_tc_018_004_post_cancelar_con_cabecera_y_con_campo_oculto(
 
     # Re-posting a cancelled appointment is a safe conflict, not a new cancel.
     repeat = admin_client.post(
-        f"/admin/citas/{with_header.id}/cancelar",
-        data={"admin_token": TOKEN},
+        f"/admin/citas/{first.id}/cancelar",
+        data={"csrf_token": created_session.session.csrf_token},
     )
     assert repeat.status_code == 200
     repeat_html = repeat.get_data(as_text=True)
@@ -305,11 +341,15 @@ def test_tc_018_004_post_cancelar_con_cabecera_y_con_campo_oculto(
     assert ac.ADMIN_CANCEL_SUCCESS not in repeat_html
 
 
-def test_tc_018_013_guard_rf_7_en_html_y_admin_js(admin_app, admin_client) -> None:
+def test_tc_018_013_guard_rf_7_en_html_y_admin_js(
+    admin_app, admin_client
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
     created = _insert_appointment(admin_app)
-    response = admin_client.get(
-        f"/admin/citas/{created.id}", headers={"X-Admin-Token": TOKEN}
-    )
+    response = admin_client.get(f"/admin/citas/{created.id}")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
 
@@ -343,21 +383,31 @@ def test_tc_018_013_guard_rf_7_en_html_y_admin_js(admin_app, admin_client) -> No
     assert "import " not in js
     assert "import(" not in js
     assert "require(" not in js
+    # CSRF travels in the form field; the browser never generates or stores it.
+    assert "localStorage" not in js
+    assert "sessionStorage" not in js
+    assert "fetch(" not in js
+    assert "document.write" not in js
 
 
 def test_tc_018_006_cancelar_inexistente_ya_cancelada_y_reprogramar_cancelada(
     admin_app, admin_client
 ) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+    csrf_token = created_session.session.csrf_token
+
     missing = admin_client.post(
         f"/admin/citas/{MISSING_ID}/cancelar",
-        data={"admin_token": TOKEN},
+        data={"csrf_token": csrf_token},
     )
     assert missing.status_code == 404
     assert ac.ADMIN_APPOINTMENT_NOT_FOUND in missing.get_data(as_text=True)
 
     created = _insert_appointment(admin_app)
     first_cancel = admin_client.post(
-        f"/admin/citas/{created.id}/cancelar", data={"admin_token": TOKEN}
+        f"/admin/citas/{created.id}/cancelar", data={"csrf_token": csrf_token}
     )
     assert first_cancel.status_code == 200
     assert ac.ADMIN_CANCEL_SUCCESS in first_cancel.get_data(as_text=True)
@@ -366,7 +416,7 @@ def test_tc_018_006_cancelar_inexistente_ya_cancelada_y_reprogramar_cancelada(
     events_after_cancel = _event_counts(admin_app)
 
     repeat_cancel = admin_client.post(
-        f"/admin/citas/{created.id}/cancelar", data={"admin_token": TOKEN}
+        f"/admin/citas/{created.id}/cancelar", data={"csrf_token": csrf_token}
     )
     assert repeat_cancel.status_code == 200
     assert ac.ADMIN_MSG_ALREADY_CANCELLED in repeat_cancel.get_data(as_text=True)
@@ -385,7 +435,7 @@ def test_tc_018_006_cancelar_inexistente_ya_cancelada_y_reprogramar_cancelada(
     ):
         rescheduled = admin_client.post(
             f"/admin/citas/{created.id}/reprogramar",
-            data={"admin_token": TOKEN, "service": "", "date": "", "time": ""},
+            data={"csrf_token": csrf_token, "service": "", "date": "", "time": ""},
         )
     validate.assert_not_called()
     cancel.assert_not_called()
@@ -403,6 +453,10 @@ def test_tc_018_006_cancelar_inexistente_ya_cancelada_y_reprogramar_cancelada(
 def test_tc_018_008_reprogramacion_exitosa_copia_paciente_y_usa_id_real(
     admin_app, admin_client
 ) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
     created = _insert_appointment(admin_app, "09:00")
     new_date = _future_weekday()
     new_service = "psychology_integral"
@@ -413,7 +467,10 @@ def test_tc_018_008_reprogramacion_exitosa_copia_paciente_y_usa_id_real(
         response = admin_client.post(
             f"/admin/citas/{created.id}/reprogramar",
             data=_reschedule_data(
-                booking_date=new_date, slot="10:00", service=new_service
+                created_session.session.csrf_token,
+                booking_date=new_date,
+                slot="10:00",
+                service=new_service,
             ),
         )
     # The test automation URL is empty: no real HTTP request is attempted.
@@ -444,9 +501,14 @@ def test_tc_018_008_reprogramacion_exitosa_copia_paciente_y_usa_id_real(
 def test_tc_018_012_dos_post_cancelar_y_reprogramar_no_duplican(
     admin_app, admin_client
 ) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+    csrf_token = created_session.session.csrf_token
+
     cancelled = _insert_appointment(admin_app, "08:00")
     first_cancel = admin_client.post(
-        f"/admin/citas/{cancelled.id}/cancelar", data={"admin_token": TOKEN}
+        f"/admin/citas/{cancelled.id}/cancelar", data={"csrf_token": csrf_token}
     )
     assert first_cancel.status_code == 200
     assert ac.ADMIN_CANCEL_SUCCESS in first_cancel.get_data(as_text=True)
@@ -454,7 +516,7 @@ def test_tc_018_012_dos_post_cancelar_y_reprogramar_no_duplican(
     events_after_first_cancel = _event_counts(admin_app)
 
     second_cancel = admin_client.post(
-        f"/admin/citas/{cancelled.id}/cancelar", data={"admin_token": TOKEN}
+        f"/admin/citas/{cancelled.id}/cancelar", data={"csrf_token": csrf_token}
     )
     assert second_cancel.status_code == 200
     assert ac.ADMIN_MSG_ALREADY_CANCELLED in second_cancel.get_data(as_text=True)
@@ -462,7 +524,7 @@ def test_tc_018_012_dos_post_cancelar_y_reprogramar_no_duplican(
     assert _event_counts(admin_app) == events_after_first_cancel
 
     previous = _insert_appointment(admin_app, "08:30")
-    payload = _reschedule_data(slot="11:00")
+    payload = _reschedule_data(csrf_token, slot="11:00")
     with mock.patch.object(
         automation_service, "_post_webhook", return_value=200
     ) as post:
@@ -491,8 +553,13 @@ def test_tc_018_012_dos_post_cancelar_y_reprogramar_no_duplican(
 def test_tc_018_019_segundo_post_identico_no_duplica_cita_ni_eventos(
     admin_app, admin_client
 ) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+    csrf_token = created_session.session.csrf_token
+
     previous = _insert_appointment(admin_app, "09:30")
-    payload = _reschedule_data(slot="10:30")
+    payload = _reschedule_data(csrf_token, slot="10:30")
 
     with mock.patch.object(
         automation_service, "_post_webhook", return_value=200
@@ -527,3 +594,514 @@ def test_tc_018_019_segundo_post_identico_no_duplica_cita_ni_eventos(
     created = repository.get_appointment_by_id(new_id, _database(admin_app))
     assert old is not None and old.status == STATUS_CANCELLED
     assert created is not None and created.status == "confirmed"
+
+
+# ---------------------------------------------------------------------------
+# TC-020-025 — role × route matrix for the 018 surface
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_025_matriz_rol_y_ruta_018(admin_app, admin_client) -> None:
+    created = _insert_appointment(admin_app)
+    detail_path = f"/admin/citas/{created.id}"
+    cancel_path = f"{detail_path}/cancelar"
+    reschedule_path = f"{detail_path}/reprogramar"
+    forbidden = (
+        PATIENT_NAME,
+        PATIENT_EMAIL,
+        PATIENT_PHONE,
+        DOCUMENT_NUMBER,
+        SERVICE_NAME,
+        created.time,
+        format_spanish_date(created.date),
+    )
+
+    # Anonymous: 401 + ACCESS_SESSION_EXPIRED + /acceso, no patient data and no
+    # audit row (RF-16 forbids entries without an identifiable actor).
+    for method, path in (
+        ("get", detail_path),
+        ("post", cancel_path),
+        ("post", reschedule_path),
+    ):
+        response = getattr(admin_client, method)(path)
+        _assert_denied(
+            response,
+            status=401,
+            message=access_content.ACCESS_SESSION_EXPIRED,
+            forbidden=forbidden,
+        )
+    assert _audit_rows(admin_app) == []
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+
+    # must_change_password: GET -> 303 /cambio-obligatorio (no audit); POST ->
+    # 403 ACCESS_DENIED audited as must_change_password, without effects.
+    must_change = _make_account(
+        admin_app,
+        username="cambiar",
+        role="administrator",
+        must_change_password=True,
+    )
+    must_session = _make_session(admin_app, must_change)
+    _authorize(admin_client, must_session)
+
+    redirect = admin_client.get(detail_path)
+    assert redirect.status_code == 303
+    assert redirect.headers["Location"] == "/cambio-obligatorio"
+    _assert_headers(redirect)
+    assert _audit_rows(admin_app) == []
+
+    denied = admin_client.post(
+        cancel_path,
+        data={"csrf_token": must_session.session.csrf_token},
+    )
+    _assert_denied(
+        denied,
+        status=403,
+        message=access_content.ACCESS_DENIED,
+        forbidden=forbidden,
+    )
+    _assert_denial_audit(
+        admin_app, reason="must_change_password", account=must_change
+    )
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+
+    # Both internal roles: detail 200, missing reference 404, cancellation 200.
+    for username, role, slot in (
+        ("admin", "administrator", "11:00"),
+        ("psicologa", "psychologist", "11:30"),
+    ):
+        account = _make_account(admin_app, username=username, role=role)
+        created_session = _make_session(admin_app, account)
+        _authorize(admin_client, created_session)
+
+        target = _insert_appointment(admin_app, slot)
+        target_path = f"/admin/citas/{target.id}"
+
+        detail = admin_client.get(target_path)
+        assert detail.status_code == 200, role
+        _assert_headers(detail)
+
+        missing = admin_client.get(f"/admin/citas/{MISSING_ID}")
+        assert missing.status_code == 404, role
+
+        cancel = admin_client.post(
+            f"{target_path}/cancelar",
+            data={"csrf_token": created_session.session.csrf_token},
+        )
+        assert cancel.status_code == 200, role
+        assert ac.ADMIN_CANCEL_SUCCESS in cancel.get_data(as_text=True)
+
+        current = repository.get_appointment_by_id(
+            target.id, _database(admin_app)
+        )
+        assert current is not None and current.status == STATUS_CANCELLED
+
+
+def test_tc_020_025_matriz_csrf_y_reprogramar_018(
+    admin_app, admin_client
+) -> None:
+    """Close the §14.2 gaps of TC-020-025 not covered by the matrix test above.
+
+    * ``POST .../reprogramar`` for both internal roles: ``200`` and a persisted
+      effect (old row cancelled, new row confirmed).
+    * ``must_change_password`` on ``POST .../reprogramar``: ``403`` without
+      effects, with and without CSRF.
+    * ``cancelar`` and ``reprogramar`` with and without CSRF, including a foreign
+      session token.
+    * ``GET /admin/...`` inexistente: anonymous ``401`` and ``must_change``
+      ``303`` (both roles already cover the ``404``).
+    """
+    target = _insert_appointment(admin_app, "08:00")
+    detail_path = f"/admin/citas/{target.id}"
+    cancel_path = f"{detail_path}/cancelar"
+    reschedule_path = f"{detail_path}/reprogramar"
+    missing_path = f"/admin/citas/{MISSING_ID}"
+    forbidden = (
+        PATIENT_NAME,
+        PATIENT_EMAIL,
+        PATIENT_PHONE,
+        DOCUMENT_NUMBER,
+        SERVICE_NAME,
+        target.time,
+        format_spanish_date(target.date),
+    )
+
+    def assert_target_untouched() -> None:
+        current = repository.get_appointment_by_id(
+            target.id, _database(admin_app)
+        )
+        assert current is not None and current.status == "confirmed"
+        assert _appointment_count(admin_app) == 1
+
+    # Anonymous: every route (including the missing reference) is 401 with the
+    # session-expired literal, with and without a CSRF field, and no audit row
+    # (RF-16 forbids entries without an identifiable actor).
+    anonymous_responses = (
+        admin_client.get(missing_path),
+        admin_client.post(cancel_path),
+        admin_client.post(
+            cancel_path, data={"csrf_token": "foreign-anonymous-token"}
+        ),
+        admin_client.post(reschedule_path),
+        admin_client.post(
+            reschedule_path, data={"csrf_token": "foreign-anonymous-token"}
+        ),
+    )
+    for response in anonymous_responses:
+        _assert_denied(
+            response,
+            status=401,
+            message=access_content.ACCESS_SESSION_EXPIRED,
+            forbidden=forbidden,
+        )
+    assert _audit_rows(admin_app) == []
+    assert_target_untouched()
+
+    # must_change_password: GET (even on a missing reference) -> 303; every POST
+    # (cancel/reschedule) -> 403 with and without CSRF, audited and without
+    # effects. The must_change check runs before CSRF, so a valid token does not
+    # change the outcome.
+    must_change = _make_account(
+        admin_app,
+        username="cambiar",
+        role="administrator",
+        must_change_password=True,
+    )
+    must_session = _make_session(admin_app, must_change)
+    _authorize(admin_client, must_session)
+    must_csrf = must_session.session.csrf_token
+
+    redirect = admin_client.get(missing_path)
+    assert redirect.status_code == 303
+    assert redirect.headers["Location"] == "/cambio-obligatorio"
+    _assert_headers(redirect)
+    assert _audit_rows(admin_app) == []
+    assert_target_untouched()
+
+    for path in (cancel_path, reschedule_path):
+        for data in (None, {"csrf_token": must_csrf}):
+            denied = admin_client.post(path, data=data) if data else (
+                admin_client.post(path)
+            )
+            _assert_denied(
+                denied,
+                status=403,
+                message=access_content.ACCESS_DENIED,
+                forbidden=forbidden,
+            )
+            _assert_latest_denial_audit(
+                admin_app, reason="must_change_password", account=must_change
+            )
+            assert_target_untouched()
+    assert len(_audit_rows(admin_app)) == 4
+
+    # Both internal roles: missing reference 404; cancel and reschedule with and
+    # without CSRF (including a foreign session token), and with a valid session
+    # token the effect is persisted.
+    for username, role, slots in (
+        ("admin", "administrator", ("09:00", "09:30", "10:00")),
+        ("psicologa", "psychologist", ("10:30", "11:00", "11:30")),
+    ):
+        cancel_slot, reschedule_slot, new_slot = slots
+        account = _make_account(admin_app, username=username, role=role)
+        created_session = _make_session(admin_app, account)
+        _authorize(admin_client, created_session)
+        csrf_token = created_session.session.csrf_token
+
+        missing = admin_client.get(missing_path)
+        assert missing.status_code == 404, role
+        assert ac.ADMIN_APPOINTMENT_NOT_FOUND in missing.get_data(as_text=True)
+        _assert_headers(missing)
+
+        cancel_target = _insert_appointment(admin_app, cancel_slot)
+        reschedule_target = _insert_appointment(admin_app, reschedule_slot)
+        cancel_path_role = f"/admin/citas/{cancel_target.id}/cancelar"
+        reschedule_path_role = (
+            f"/admin/citas/{reschedule_target.id}/reprogramar"
+        )
+
+        # Without CSRF: every POST is a 403 csrf_invalid denial, no effects.
+        for path in (cancel_path_role, reschedule_path_role):
+            denied = admin_client.post(path)
+            _assert_denied(
+                denied,
+                status=403,
+                message=access_content.ACCESS_DENIED,
+                forbidden=forbidden,
+            )
+            _assert_latest_denial_audit(
+                admin_app, reason="csrf_invalid", account=account
+            )
+
+        # A foreign session token never replaces the current session token.
+        other = _make_account(
+            admin_app, username=f"otra-{username}", role="psychologist"
+        )
+        other_session = _make_session(admin_app, other)
+        foreign_payload = _reschedule_data(
+            other_session.session.csrf_token, slot=new_slot
+        )
+        for path in (cancel_path_role, reschedule_path_role):
+            foreign = admin_client.post(path, data=foreign_payload)
+            _assert_denied(
+                foreign,
+                status=403,
+                message=access_content.ACCESS_DENIED,
+                forbidden=forbidden,
+            )
+            _assert_latest_denial_audit(
+                admin_app, reason="csrf_invalid", account=account
+            )
+
+        for untouched in (cancel_target, reschedule_target):
+            current = repository.get_appointment_by_id(
+                untouched.id, _database(admin_app)
+            )
+            assert current is not None and current.status == "confirmed"
+
+        # Valid CSRF: cancellation keeps the 018 literal and the persisted state.
+        allowed_cancel = admin_client.post(
+            cancel_path_role, data={"csrf_token": csrf_token}
+        )
+        assert allowed_cancel.status_code == 200, role
+        assert ac.ADMIN_CANCEL_SUCCESS in allowed_cancel.get_data(as_text=True)
+        _assert_headers(allowed_cancel)
+        cancelled = repository.get_appointment_by_id(
+            cancel_target.id, _database(admin_app)
+        )
+        assert cancelled is not None
+        assert cancelled.status == STATUS_CANCELLED
+
+        # Valid CSRF: reschedule keeps the 018 rules and creates the new row.
+        with mock.patch.object(
+            automation_service, "_post_webhook", return_value=200
+        ) as post:
+            allowed_reschedule = admin_client.post(
+                reschedule_path_role,
+                data=_reschedule_data(csrf_token, slot=new_slot),
+            )
+        # The test automation URL is empty: no real HTTP request is attempted.
+        post.assert_not_called()
+        assert allowed_reschedule.status_code == 200, role
+        html = allowed_reschedule.get_data(as_text=True)
+        match = re.search(r"Cita reprogramada\. Nueva cita #(\d+)\.", html)
+        assert match is not None
+        _assert_headers(allowed_reschedule)
+
+        old = repository.get_appointment_by_id(
+            reschedule_target.id, _database(admin_app)
+        )
+        new = repository.get_appointment_by_id(
+            int(match.group(1)), _database(admin_app)
+        )
+        assert old is not None and old.status == STATUS_CANCELLED
+        assert new is not None and new.status == "confirmed"
+        assert new.time == new_slot
+
+
+# ---------------------------------------------------------------------------
+# TC-020-026 — session + CSRF in the detail; no admin token anywhere
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_026_detalle_csrf_y_sin_admin_token(
+    admin_app, admin_client
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
+    created = _insert_appointment(admin_app)
+    detail_path = f"/admin/citas/{created.id}"
+    cancel_path = f"{detail_path}/cancelar"
+
+    detail = admin_client.get(detail_path)
+    assert detail.status_code == 200
+    html = detail.get_data(as_text=True)
+
+    csrf_inputs = re.findall(
+        r'<input(?=[^>]*\btype="hidden")'
+        r'(?=[^>]*\bname="csrf_token")[^>]*>',
+        html,
+    )
+    assert len(csrf_inputs) == 2
+    for csrf_input in csrf_inputs:
+        assert f'value="{created_session.session.csrf_token}"' in csrf_input
+    assert "admin_token" not in html
+
+    # The old token query/header does not authorize without a session.
+    anonymous = admin_app.test_client()
+    for response in (
+        anonymous.get(detail_path, query_string={"token": "legacy-token"}),
+        anonymous.get(detail_path, headers={"X-Admin-Token": "legacy-token"}),
+        anonymous.post(
+            cancel_path,
+            query_string={"token": "legacy-token"},
+            headers={"X-Admin-Token": "legacy-token"},
+        ),
+    ):
+        _assert_denied(
+            response,
+            status=401,
+            message=access_content.ACCESS_SESSION_EXPIRED,
+            forbidden=(PATIENT_NAME, PATIENT_EMAIL, PATIENT_PHONE),
+        )
+
+    # With a session, the legacy token never replaces the CSRF field.
+    denied = admin_client.post(
+        cancel_path,
+        query_string={"token": "legacy-token"},
+        headers={"X-Admin-Token": "legacy-token"},
+    )
+    _assert_denied(
+        denied,
+        status=403,
+        message=access_content.ACCESS_DENIED,
+        forbidden=(PATIENT_NAME, PATIENT_EMAIL, PATIENT_PHONE),
+    )
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+
+    # A valid session CSRF field is what authorizes the mutable action.
+    allowed = admin_client.post(
+        cancel_path,
+        headers={"X-Admin-Token": "legacy-token"},
+        data={"csrf_token": created_session.session.csrf_token},
+    )
+    assert allowed.status_code == 200
+    assert ac.ADMIN_CANCEL_SUCCESS in allowed.get_data(as_text=True)
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == STATUS_CANCELLED
+
+
+# ---------------------------------------------------------------------------
+# TC-020-027 — cancellation with session, literals and CSRF denial audit
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_027_cancelacion_literales_y_csrf_invalido(
+    admin_app, admin_client
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
+    created = _insert_appointment(admin_app)
+    cancel_path = f"/admin/citas/{created.id}/cancelar"
+
+    # Missing CSRF: 403, no cancellation, audited csrf_invalid.
+    missing = admin_client.post(cancel_path)
+    _assert_denied(
+        missing,
+        status=403,
+        message=access_content.ACCESS_DENIED,
+        forbidden=(PATIENT_NAME, PATIENT_EMAIL, PATIENT_PHONE),
+    )
+    _assert_denial_audit(admin_app, reason="csrf_invalid", account=account)
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+
+    # Foreign CSRF: same denial and no effect.
+    other = _make_account(admin_app, username="otra", role="psychologist")
+    other_session = _make_session(admin_app, other)
+    foreign = admin_client.post(
+        cancel_path,
+        data={"csrf_token": other_session.session.csrf_token},
+    )
+    _assert_denied(
+        foreign,
+        status=403,
+        message=access_content.ACCESS_DENIED,
+        forbidden=(PATIENT_NAME, PATIENT_EMAIL, PATIENT_PHONE),
+    )
+    rows = _audit_rows(admin_app)
+    assert len(rows) == 2
+    assert all(
+        row.action == "access_denied"
+        and row.result == "denied"
+        and row.reason == "csrf_invalid"
+        and row.actor_account_id == account.id
+        for row in rows
+    )
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+
+    # Valid CSRF: the 018 cancellation literal and effect are preserved.
+    allowed = admin_client.post(
+        cancel_path,
+        data={"csrf_token": created_session.session.csrf_token},
+    )
+    assert allowed.status_code == 200
+    assert ac.ADMIN_CANCEL_SUCCESS in allowed.get_data(as_text=True)
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == STATUS_CANCELLED
+
+    # Re-posting is the safe conflict literal, not a second cancellation.
+    repeat = admin_client.post(
+        cancel_path,
+        data={"csrf_token": created_session.session.csrf_token},
+    )
+    assert repeat.status_code == 200
+    repeat_html = repeat.get_data(as_text=True)
+    assert ac.ADMIN_MSG_ALREADY_CANCELLED in repeat_html
+    assert ac.ADMIN_CANCEL_SUCCESS not in repeat_html
+
+
+# ---------------------------------------------------------------------------
+# TC-020-028 — reschedule with session keeps the 018 rules and conflicts
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_028_reprogramacion_conflicto_y_validacion(
+    admin_app, admin_client
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+    csrf_token = created_session.session.csrf_token
+
+    target = _insert_appointment(admin_app, "09:00")
+    _insert_appointment(admin_app, "14:00")
+
+    # Occupied slot: the literal is preserved and the old row is untouched.
+    conflict = admin_client.post(
+        f"/admin/citas/{target.id}/reprogramar",
+        data=_reschedule_data(csrf_token, slot="14:00"),
+    )
+    assert conflict.status_code == 200
+    conflict_html = conflict.get_data(as_text=True)
+    assert ac.ADMIN_SLOT_TAKEN in conflict_html
+    current = repository.get_appointment_by_id(
+        target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+
+    # Invalid data: the detail is re-rendered with validation feedback and
+    # nothing is cancelled.
+    invalid = admin_client.post(
+        f"/admin/citas/{target.id}/reprogramar",
+        data={"csrf_token": csrf_token, "service": "", "date": "", "time": ""},
+    )
+    assert invalid.status_code == 200
+    invalid_html = invalid.get_data(as_text=True)
+    assert "appointment__error" in invalid_html
+    current = repository.get_appointment_by_id(
+        target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"

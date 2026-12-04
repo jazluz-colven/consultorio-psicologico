@@ -42,7 +42,7 @@
         <form class="appointment__form admin__form admin__cancel-form" method="post"
               action="{{ url_for('admin.cancel', cita_id=appointment.id) }}">
             <p class="cancellation__notice">{{ cancel_notice }}</p>
-            <input type="hidden" name="admin_token" value="{{ admin_token }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
             <p class="appointment__actions">
                 <button class="appointment__submit admin__submit" type="submit">{{ cancel_button }}</button>
@@ -56,7 +56,7 @@
         <form class="appointment__form admin__form admin__reschedule-form" method="post"
               action="{{ url_for('admin.reschedule', cita_id=appointment.id) }}">
             <p class="cancellation__notice">{{ reschedule_notice }}</p>
-            <input type="hidden" name="admin_token" value="{{ admin_token }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
             <p class="appointment__field{% if field_errors.get('service') %} appointment__field--error{% endif %}">
                 <label class="appointment__label" for="admin-service">{{ label_service }}</label>
@@ -108,6 +108,10 @@
         </form>
     </section>
     {% endif %}
+
+    <p class="appointment__back">
+        <a class="cancellation__back-link" href="{{ url_for('auth.internal_home') }}">{{ back_button }}</a>
+    </p>
 </article>
 <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
 {% endblock %}

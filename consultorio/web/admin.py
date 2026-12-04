@@ -1,18 +1,21 @@
-"""Admin appointment management routes (HU-018, spec 018).
+"""Admin appointment management routes (HU-018, specs 018/020).
 
-Minimal internal surface protected by a shared token: the detail view with the
-mandatory summary and both forms (RF-2), the delegated cancellation (RF-3)
-and the reschedule flow built on the Spec 010/017 services (RF-4..RF-6).
+Minimal internal surface protected by the Spec 020 session, role and CSRF
+guard: the detail view with the mandatory summary and both forms (RF-2), the
+delegated cancellation (RF-3) and the reschedule flow built on the Spec
+010/017 services (RF-4..RF-6). The shared token is no longer read here; the
+variable itself is retired later (Spec 020 T20).
 
 Plan decisions applied here:
 
 - **D1**: blueprint ``admin`` with ``url_prefix="/admin"``. The POST renders
   the result directly (200); no PRG.
-- **D2**: the token arrives through ``X-Admin-Token`` (scripts/tests), the
-  hidden ``admin_token`` field (forms) or ``?token=`` (GET only). An empty
-  ``CONSULTORIO_ADMIN_TOKEN`` disables the whole surface (403). Every admin
-  response carries ``Cache-Control: no-store`` and ``Referrer-Policy:
-  no-referrer``.
+- **Spec 020 guard**: ``protect_internal_blueprint`` is applied once at import
+  time, before ``create_app`` registers the blueprint. Anonymous requests get
+  ``401`` with the session-expired literal; ``must_change_password`` redirects
+  safe GET and rejects mutable requests; the role must be internal; every
+  mutable request must carry the session ``csrf_token``. Denials are audited
+  and carry ``Cache-Control: no-store`` and ``Referrer-Policy: no-referrer``.
 - **D3**: cancel loads the row first (404 when missing); an already cancelled
   row answers the Q2 literal without calling the service; otherwise the
   cancellation is delegated verbatim to ``cancel_appointment()``.
@@ -22,15 +25,12 @@ Plan decisions applied here:
   cancellation URL builder. A cancellation is never reverted.
 - **D7/D8**: available/processing/success/conflict/error map to the detail,
   the rendered result and the literals; no copy lives in this module.
-- **D12**: neither the token nor personal data are logged.
+- **D12**: no token, CSRF value, session token or personal data is logged.
 """
 
-import hmac
-
-from flask import Blueprint, current_app, render_template, request, url_for
+from flask import Blueprint, current_app, g, render_template, request, url_for
 
 from consultorio.content.admin_content import (
-    ADMIN_ACCESS_DENIED,
     ADMIN_APPOINTMENT_NOT_FOUND,
     ADMIN_BACK_BUTTON,
     ADMIN_CANCEL_BUTTON,
@@ -73,33 +73,10 @@ from consultorio.services.appointment_service import (
 )
 from consultorio.services.email_service import format_spanish_date
 from consultorio.services.home_service import get_home_view
+from consultorio.web.access import protect_internal_blueprint
 from consultorio.web.persistence import get_database
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
-
-
-def _check_token() -> bool:
-    """Validate the shared admin token without ever logging it (D2).
-
-    Accepts ``X-Admin-Token``, the hidden ``admin_token`` form field and, for
-    GET only, ``?token=``. Missing/empty values and non-ASCII input simply do
-    not match; an empty configured token disables the surface.
-    """
-    expected = current_app.config.get("CONSULTORIO_ADMIN_TOKEN") or ""
-    given = (
-        request.headers.get("X-Admin-Token")
-        or request.form.get("admin_token")
-        or (request.args.get("token") if request.method == "GET" else "")
-        or ""
-    )
-    if not expected or not given:
-        return False
-    try:
-        return hmac.compare_digest(
-            given.encode("utf-8"), expected.encode("utf-8")
-        )
-    except (AttributeError, UnicodeEncodeError):
-        return False
 
 
 def _automation_settings() -> tuple[str, float, str]:
@@ -112,7 +89,7 @@ def _automation_settings() -> tuple[str, float, str]:
 
 
 def _render_admin(template: str, status: int = 200, **context):
-    """Render an admin screen and apply the no-cache privacy headers (D2)."""
+    """Render an admin screen and apply the no-cache privacy headers (RNF-14)."""
     response = current_app.make_response(
         render_template(template, view=get_home_view(), **context)
     )
@@ -148,7 +125,8 @@ def _render_detail(appointment, errors=None, values=None, status: int = 200):
         is_cancelled=is_cancelled,
         errors=errors,
         values=values,
-        admin_token=current_app.config["CONSULTORIO_ADMIN_TOKEN"],
+        csrf_token=g.access_session.session.csrf_token,
+        back_button=ADMIN_BACK_BUTTON,
         services=SERVICES_CATALOG,
         booking_hours=BOOKING_HOURS,
         block_morning=BOOKING_BLOCK_MORNING,
@@ -172,9 +150,6 @@ def _render_detail(appointment, errors=None, values=None, status: int = 200):
 @bp.get("/citas/<int:cita_id>")
 def detail(cita_id: int):
     """Summary plus both forms (RF-2); no operative forms when cancelled."""
-    if not _check_token():
-        return _render_result(ADMIN_ACCESS_DENIED, 403)
-
     appointment = get_appointment_by_id(cita_id, get_database())
     if appointment is None:
         return _render_result(ADMIN_APPOINTMENT_NOT_FOUND, 404)
@@ -185,9 +160,6 @@ def detail(cita_id: int):
 @bp.post("/citas/<int:cita_id>/cancelar")
 def cancel(cita_id: int):
     """Delegate the cancellation to the Spec 010 service (RF-3, D3)."""
-    if not _check_token():
-        return _render_result(ADMIN_ACCESS_DENIED, 403)
-
     appointment = get_appointment_by_id(cita_id, get_database())
     if appointment is None:
         return _render_result(ADMIN_APPOINTMENT_NOT_FOUND, 404)
@@ -222,9 +194,6 @@ def reschedule(cita_id: int):
     build data (D5) → server validation → availability check → cancel →
     create. A cancellation is never reverted (RF-6).
     """
-    if not _check_token():
-        return _render_result(ADMIN_ACCESS_DENIED, 403)
-
     appointment = get_appointment_by_id(cita_id, get_database())
     if appointment is None:
         return _render_result(ADMIN_APPOINTMENT_NOT_FOUND, 404)
@@ -286,3 +255,10 @@ def reschedule(cita_id: int):
     return _render_result(
         ADMIN_RESCHEDULE_SUCCESS_TEMPLATE.format(id=new_appointment.id), 200
     )
+
+
+# Spec 020 T18: protect every 018 route with the shared session/role/CSRF guard.
+# This runs once at import time, and ``create_app`` imports this module before
+# ``app.register_blueprint(admin_bp)``, so the guard is registered exactly once
+# and never accumulates across application factories.
+protect_internal_blueprint(bp)

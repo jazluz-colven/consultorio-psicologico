@@ -27,13 +27,15 @@ from consultorio.content.appointment_content import (
     STATUS_CANCELLED,
     STATUS_CONFIRMED,
 )
+from consultorio.persistence import access_repository
 from consultorio.persistence import appointments_repository as repository
 from consultorio.persistence.appointments_repository import Appointment
 from consultorio.services import appointment_service, automation_service
+from consultorio.services import session_service
 from consultorio.services.appointment_service import SLOT_TAKEN
+from consultorio.services.session_service import SESSION_COOKIE_NAME
 from consultorio.web import admin as admin_module
 
-TOKEN = "test-admin-token"
 WEBHOOK_URL = "http://n8n.local/webhook/booking"
 SERVICE_KEY = "nutrition"
 DOCUMENT_NUMBER = "1234567890"
@@ -128,12 +130,13 @@ def _posts_of_type(post: mock.MagicMock, event_type: str) -> list[mock.call]:
 
 
 def _reschedule_payload(
+    csrf_token: str,
     booking_date: str | None = None,
     slot: str = "10:00",
     service: str = SERVICE_KEY,
 ) -> dict[str, str]:
     return {
-        "admin_token": TOKEN,
+        "csrf_token": csrf_token,
         "service": service,
         "date": booking_date or _future_weekday(),
         "time": slot,
@@ -143,7 +146,6 @@ def _reschedule_payload(
 @pytest.fixture()
 def hu_app(app):
     app.config.update(
-        CONSULTORIO_ADMIN_TOKEN=TOKEN,
         AUTOMATION_WEBHOOK_URL=WEBHOOK_URL,
         AUTOMATION_WEBHOOK_AUTH_HEADER="",
     )
@@ -151,12 +153,29 @@ def hu_app(app):
 
 
 @pytest.fixture()
-def hu_client(hu_app):
-    return hu_app.test_client()
+def hu_session(hu_app):
+    """A real Spec 020 account/session; the token no longer authorizes."""
+    account = access_repository.insert_account(
+        "psicologa",
+        "psychologist",
+        "hash-not-a-real-password",
+        _database(hu_app),
+        must_change_password=False,
+    )
+    return session_service.create(
+        account, _database(hu_app), absolute_seconds=28800
+    )
+
+
+@pytest.fixture()
+def hu_client(hu_app, hu_session):
+    client = hu_app.test_client()
+    client.set_cookie(SESSION_COOKIE_NAME, hu_session.token)
+    return client
 
 
 def test_tc_018_005_cancelar_emite_evento_cancellation_email_una_vez(
-    hu_app, hu_client
+    hu_app, hu_client, hu_session
 ) -> None:
     created = _insert_appointment(hu_app, slot="09:00")
 
@@ -165,7 +184,7 @@ def test_tc_018_005_cancelar_emite_evento_cancellation_email_una_vez(
     ) as post:
         response = hu_client.post(
             f"/admin/citas/{created.id}/cancelar",
-            data={"admin_token": TOKEN},
+            data={"csrf_token": hu_session.session.csrf_token},
         )
 
     assert response.status_code == 200
@@ -188,7 +207,7 @@ def test_tc_018_005_cancelar_emite_evento_cancellation_email_una_vez(
 
 
 def test_tc_018_007_reprogramar_a_horario_libre_emite_cuatro_eventos(
-    hu_app, hu_client
+    hu_app, hu_client, hu_session
 ) -> None:
     old = _insert_appointment(hu_app, slot="09:00")
     new_date = _future_weekday()
@@ -198,7 +217,11 @@ def test_tc_018_007_reprogramar_a_horario_libre_emite_cuatro_eventos(
     ) as post:
         response = hu_client.post(
             f"/admin/citas/{old.id}/reprogramar",
-            data=_reschedule_payload(booking_date=new_date, slot="10:00"),
+            data=_reschedule_payload(
+                hu_session.session.csrf_token,
+                booking_date=new_date,
+                slot="10:00",
+            ),
         )
 
     assert response.status_code == 200
@@ -238,7 +261,7 @@ def test_tc_018_007_reprogramar_a_horario_libre_emite_cuatro_eventos(
 
 
 def test_tc_018_009_reprogramar_a_horario_ocupado_no_cancela(
-    hu_app, hu_client
+    hu_app, hu_client, hu_session
 ) -> None:
     old = _insert_appointment(hu_app, slot="09:00")
     target_date = _future_weekday()
@@ -253,7 +276,11 @@ def test_tc_018_009_reprogramar_a_horario_ocupado_no_cancela(
     ) as post:
         response = hu_client.post(
             f"/admin/citas/{old.id}/reprogramar",
-            data=_reschedule_payload(booking_date=target_date, slot="10:00"),
+            data=_reschedule_payload(
+                hu_session.session.csrf_token,
+                booking_date=target_date,
+                slot="10:00",
+            ),
         )
 
     assert response.status_code == 200
@@ -273,7 +300,7 @@ def test_tc_018_009_reprogramar_a_horario_ocupado_no_cancela(
 
 
 def test_tc_018_010_reprogramar_con_fecha_pasada_o_fin_de_semana_no_cancela(
-    hu_app, hu_client
+    hu_app, hu_client, hu_session
 ) -> None:
     old = _insert_appointment(hu_app, slot="09:00")
     past_date = "2020-01-06"  # Monday, safely in the past
@@ -290,7 +317,9 @@ def test_tc_018_010_reprogramar_con_fecha_pasada_o_fin_de_semana_no_cancela(
             response = hu_client.post(
                 f"/admin/citas/{old.id}/reprogramar",
                 data=_reschedule_payload(
-                    booking_date=invalid_date, slot="10:00"
+                    hu_session.session.csrf_token,
+                    booking_date=invalid_date,
+                    slot="10:00",
                 ),
             )
             assert response.status_code == 200
@@ -305,7 +334,7 @@ def test_tc_018_010_reprogramar_con_fecha_pasada_o_fin_de_semana_no_cancela(
 
 
 def test_tc_018_011_cancelar_hoy_y_pasada_y_reprogramar_a_hoy(
-    hu_app, hu_client, monkeypatch
+    hu_app, hu_client, hu_session, monkeypatch
 ) -> None:
     fixed_today = date(2026, 11, 9)  # Monday, a working day
     assert fixed_today.weekday() == 0
@@ -330,11 +359,11 @@ def test_tc_018_011_cancelar_hoy_y_pasada_y_reprogramar_a_hoy(
     ):
         same_day_response = hu_client.post(
             f"/admin/citas/{same_day.id}/cancelar",
-            data={"admin_token": TOKEN},
+            data={"csrf_token": hu_session.session.csrf_token},
         )
         past_response = hu_client.post(
             f"/admin/citas/{past.id}/cancelar",
-            data={"admin_token": TOKEN},
+            data={"csrf_token": hu_session.session.csrf_token},
         )
 
     # RF-9: the 3-hour restriction of Spec 017 does not apply here.
@@ -354,7 +383,9 @@ def test_tc_018_011_cancelar_hoy_y_pasada_y_reprogramar_a_hoy(
         rescheduled = hu_client.post(
             f"/admin/citas/{old.id}/reprogramar",
             data=_reschedule_payload(
-                booking_date="2026-11-09", slot="10:00"
+                hu_session.session.csrf_token,
+                booking_date="2026-11-09",
+                slot="10:00",
             ),
         )
 
@@ -381,7 +412,9 @@ def test_tc_018_011_cancelar_hoy_y_pasada_y_reprogramar_a_hoy(
             response = hu_client.post(
                 f"/admin/citas/{invalid_old.id}/reprogramar",
                 data=_reschedule_payload(
-                    booking_date=invalid_date, slot="11:00"
+                    hu_session.session.csrf_token,
+                    booking_date=invalid_date,
+                    slot="11:00",
                 ),
             )
             assert response.status_code == 200
@@ -393,7 +426,7 @@ def test_tc_018_011_cancelar_hoy_y_pasada_y_reprogramar_a_hoy(
 
 
 def test_tc_018_017_carrera_tras_cancelar_create_booking_slot_taken(
-    hu_app, hu_client
+    hu_app, hu_client, hu_session
 ) -> None:
     old = _insert_appointment(hu_app, slot="09:00")
     target_date = _future_weekday()
@@ -408,7 +441,11 @@ def test_tc_018_017_carrera_tras_cancelar_create_booking_slot_taken(
     ):
         response = hu_client.post(
             f"/admin/citas/{old.id}/reprogramar",
-            data=_reschedule_payload(booking_date=target_date, slot="10:00"),
+            data=_reschedule_payload(
+                hu_session.session.csrf_token,
+                booking_date=target_date,
+                slot="10:00",
+            ),
         )
 
     assert response.status_code == 200
@@ -429,7 +466,7 @@ def test_tc_018_017_carrera_tras_cancelar_create_booking_slot_taken(
 
 
 def test_tc_018_018_orden_cancelar_antes_de_crear(
-    hu_app, hu_client, monkeypatch
+    hu_app, hu_client, hu_session, monkeypatch
 ) -> None:
     old = _insert_appointment(hu_app, slot="09:00")
     target_date = _future_weekday()
@@ -454,7 +491,11 @@ def test_tc_018_018_orden_cancelar_antes_de_crear(
     ):
         response = hu_client.post(
             f"/admin/citas/{old.id}/reprogramar",
-            data=_reschedule_payload(booking_date=target_date, slot="10:00"),
+            data=_reschedule_payload(
+                hu_session.session.csrf_token,
+                booking_date=target_date,
+                slot="10:00",
+            ),
         )
 
     assert response.status_code == 200

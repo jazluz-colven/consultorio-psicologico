@@ -34,6 +34,7 @@ from consultorio.content.cancellation_content import (
 )
 from consultorio.errors import PersistenceUnavailable
 from consultorio.persistence.database import Database, DatabaseTarget
+from consultorio.services.session_service import SESSION_COOKIE_NAME
 
 _CONFIG_ENV_VARS = (
     "DATABASE_URL",
@@ -771,7 +772,6 @@ T9_DSN = (
     "postgresql://consultorio_dev:t9-secret-password@127.0.0.1:1/"
     "consultorio_dev?sslmode=disable"
 )
-T9_ADMIN_TOKEN = "t9-admin-token"
 T9_DOCUMENT_NUMBER = "99887766"
 T9_PATIENT_NAME = "Paciente T9"
 T9_EMAIL = "t9-resilience@ejemplo.test"
@@ -794,7 +794,6 @@ def unavailable_app():
         DATABASE_CONNECT_TIMEOUT = 1.0
         DATABASE_ACQUIRE_TIMEOUT = 1.0
         AUTOMATION_WEBHOOK_URL = ""
-        CONSULTORIO_ADMIN_TOKEN = T9_ADMIN_TOKEN
 
     application = create_app(UnreachableConfig)
     application.config.update(TESTING=True)
@@ -924,11 +923,18 @@ def test_tc_019_010_admin_018_responds_503_not_missing_or_cancelled(
     unavailable_app,
 ) -> None:
     client = unavailable_app.test_client()
-    headers = {"X-Admin-Token": T9_ADMIN_TOKEN}
+    # Spec 020 T18: the 018 surface now resolves a session through the database.
+    # With the backend unreachable, the guard raises ``PersistenceUnavailable``
+    # (503) before it can even decide the session is invalid.
+    client.set_cookie(SESSION_COOKIE_NAME, "t9-unresolvable-session")
 
-    detail = client.get("/admin/citas/1", headers=headers)
-    cancel = client.post("/admin/citas/1/cancelar", headers=headers)
-    reschedule = client.post("/admin/citas/1/reprogramar", headers=headers)
+    detail = client.get("/admin/citas/1")
+    cancel = client.post(
+        "/admin/citas/1/cancelar", data={"csrf_token": "t9-csrf"}
+    )
+    reschedule = client.post(
+        "/admin/citas/1/reprogramar", data={"csrf_token": "t9-csrf"}
+    )
 
     for response in (detail, cancel, reschedule):
         body = response.get_data(as_text=True)

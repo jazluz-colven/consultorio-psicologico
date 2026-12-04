@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18–T19 pendientes.**
+> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19 pendiente.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -426,6 +426,17 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
   sigue siendo el literal contractual `ACCESS_DENIED` (plan §7.3).
 - **Hecho cuando:** anónimo → 401, `must_change` → 303/403, ambos roles → 200, y
   los tres flujos de 018 funcionan igual que antes.
+- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-04). 13 tests T18 (TC-020-025..028 y
+  cobertura 018 adaptada), regresión 020/018 **128 PASS** y suite **766/0/0**.
+  `web/admin.py` aplica el guard una sola vez; sin token; CSRF en ambos
+  formularios; enlaces a `/interno`. Corrección de alcance 2026-12-04: se añadió
+  `test_tc_020_025_matriz_csrf_y_reprogramar_018` para cubrir reprogramar con
+  ambos roles, `must_change` en reprogramar, POST con y sin CSRF (incluido
+  token ajeno) y referencia inexistente anónima/`must_change`; sin cambios de
+  producción ni defectos encontrados. Evidencia:
+  `docs/evidencias/hu-020/t18-proteger-blueprint-018.md`. T19 (auditoría de
+  acciones) y T20 (retirada del token) no se tocaron. Revisor **APROBADO**;
+  commit de cierre en `main`; sin push.
 
 ### T19 — Auditoría de las acciones 018
 
@@ -612,7 +623,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 | Fase | Tareas | Estado |
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
-| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13–T17 ACEPTADAS; T18–T19 pendientes |
+| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13–T17 ACEPTADAS; T18 ACEPTADA FUNCIONALMENTE; T19 pendiente |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
@@ -628,7 +639,11 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   suite **747/0/0**, revisor **APROBADO**; aceptada con rotación de la sesión
   actual. **T17 ACEPTADA FUNCIONALMENTE (2026-12-03)**: 15 tests T17, regresión
   T15/T16/guard **73 PASS**, suite **762/0/0**, revisor **APROBADO**. Commit
-  `8074547`; sin push. T18–T19 pendientes.
+  `8074547`; sin push. **T18 ACEPTADA FUNCIONALMENTE (2026-12-04)**: 13 tests T18,
+  regresión **128 PASS**, suite **766/0/0**, revisor **APROBADO**; commit de
+  cierre; sin push. Corrección de alcance 2026-12-04: matriz §14.2 completada con
+  `test_tc_020_025_matriz_csrf_y_reprogramar_018` (sin defectos de producción).
+  T19 pendiente.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación

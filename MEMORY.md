@@ -1068,6 +1068,22 @@ aporte.
   el `403`) y D18 completo (fallo de resolución de sesión o revocación: cookie
   borrada + aviso existente). Evidencia `t17-logout-interno.md`; visual en T27,
   enlace operativo a 018 en T18/011. **Commit `8074547`; sin push.**
+  **T18 ACEPTADA FUNCIONALMENTE (2026-12-04)**: `web/admin.py` deja de leer el token y
+  aplica `protect_internal_blueprint(bp)` una sola vez a nivel de módulo;
+  detalle/cancelar/reprogramar exigen sesión + rol + CSRF, con `401/303/403`,
+  auditoría de denegaciones y cabeceras; formularios con `csrf_token` y enlaces
+  a `/interno`; `admin.js` sin almacenamiento de cliente. 13 tests T18,
+  regresión **128 PASS**, suite **766/0/0**. Corrección de alcance 2026-12-04:
+  `test_tc_020_025_matriz_csrf_y_reprogramar_018` cubre reprogramar con ambos
+  roles, `must_change` en reprogramar, POST con/sin CSRF (token ajeno incluido)
+  y referencia inexistente anónima/`must_change`; sin defectos de producción.
+  `CONSULTORIO_ADMIN_TOKEN` sigue en `config.py` (T20) y la auditoría de
+  acciones es T19. Evidencia `t18-proteger-blueprint-018.md`; visual en T27.
+  Revisor técnico **APROBADO (2026-12-04)**, sin defectos bloqueantes; su
+  entorno no pudo re-ejecutar la suite, pero coordinación verificó **13 PASS**
+  en `test_admin_routes.py` y **766/0/0** en la suite completa.
+  **ACEPTADA FUNCIONALMENTE (2026-12-04).** Commit de cierre en `main`;
+  **sin push**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
