@@ -3,8 +3,8 @@
 Minimal internal surface protected by the Spec 020 session, role and CSRF
 guard: the detail view with the mandatory summary and both forms (RF-2), the
 delegated cancellation (RF-3) and the reschedule flow built on the Spec
-010/017 services (RF-4..RF-6). The shared token is no longer read here; the
-variable itself is retired later (Spec 020 T20).
+010/017 services (RF-4..RF-6). The shared token was retired in Spec 020 T20:
+no token query, header or form field is read or accepted anywhere.
 
 Plan decisions applied here:
 

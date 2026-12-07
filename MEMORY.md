@@ -1100,6 +1100,16 @@ aporte.
   intermedio puede dejar `pending`; `update_result` traduce
   `PersistenceUnavailable` a `AuditUnavailable`. Evidencia
   `t19-auditoria-acciones-018.md`. T20 no tocada; commit de cierre en main; **sin push**.
+  **T20 IMPLEMENTADA - PASS (2026-12-07); REVISIÓN TÉCNICA APROBADA; ACEPTADA FUNCIONALMENTE (2026-12-07)**:
+  retirada total de `CONSULTORIO_ADMIN_TOKEN` de `config.py`; si la variable
+  sigue en el entorno, `create_app` no falla, la ignora y registra el `WARNING`
+  literal del plan (sin su valor); `test_token_retirement.py` (4 pruebas,
+  TC-020-037) demuestra que `?token=`/`X-Admin-Token` no autorizan sin sesión.
+  Sin residuos en `admin.py`, plantillas, JS, contenido ni `expected_content`;
+  CSRF y pruebas negativas del token conservados. 73 PASS focalizados, 80 PASS
+  de regresión y suite **777/0/0** con PostgreSQL real. Evidencia
+  `t20-retirada-token.md`. T21/T22 no tocadas; pendiente T22:
+  `docs/operaciones/postgresql.md`. Revisor **APROBADO (2026-12-07)**, sin defectos bloqueantes; reejecutó 53/73/80 y 777 PASS. Commit de cierre en main; sin push.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
@@ -1107,7 +1117,8 @@ aporte.
   mantendrán los despliegues de la app actualizados. Las notificaciones en producción
   quedan deshabilitadas (eventos `skipped`). Para conservar la gestión admin, la
   usuaria añadirá `CONSULTORIO_ADMIN_TOKEN` como variable de entorno en Render
-  (acción manual pendiente); la 020 retirará ese acceso al desplegarse.
+  (acción manual pendiente); la 020 ya no usa el token (T20) y su retirada del
+  entorno de Render queda para T22.
 - **3.3**: verificado que no quedan ficheros `.db` en el repo. **018 T6** sigue parcial
   hasta la E2E con n8n local (restauración en curso). `chore/proyecto-docs`: **rescate
   selectivo ejecutado** — `6eec6af` (skill sdd) y `bd5313a` (.opencode) sobre `main`;

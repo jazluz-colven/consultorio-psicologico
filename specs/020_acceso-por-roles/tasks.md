@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 completada; A3 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19 ACEPTADA FUNCIONALMENTE (2026-12-07); commit de cierre en `main`, sin push. A3 (T20-T22) autorizada.**
+> **Estado: autorizadas — A1 completada; A2 completada; A3 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19 y T20 ACEPTADAS FUNCIONALMENTE (2026-12-07); commits de cierre en `main`, sin push. A3 (T20-T22) autorizada; T21/T22 pendientes.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -497,6 +497,13 @@ no desplegar sin cuentas provisionadas; TC-020-034/035/037/039 en verde.
 - **Pruebas:** TC-020-037, TC-020-038.
 - **Hecho cuando:** buscar `admin_token`/`CONSULTORIO_ADMIN_TOKEN` en el código
   no devuelve usos activos y definir la variable no habilita nada.
+- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-07); commit de cierre en `main`, sin push.
+  4 pruebas nuevas en `tests/test_token_retirement.py`
+  (TC-020-037), **73 PASS** focalizados, **80 PASS** de regresión y suite
+  **777/0/0** con PostgreSQL real. Revisor **APROBADO (2026-12-07)**, sin defectos bloqueantes. Evidencia:
+  `docs/evidencias/hu-020/t20-retirada-token.md`. T21/T22
+  no tocadas. Pendiente T22: referencia obsoleta en
+  `docs/operaciones/postgresql.md`.
 
 ### T21 — Retención, consulta y mantenimiento
 
@@ -642,7 +649,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
 | A2 - Enforcement de acceso y protección 018 | T11-T19 | Completada - T11-T12 PASS; T13-T17 ACEPTADAS; T18 ACEPTADA FUNCIONALMENTE; T19 ACEPTADA FUNCIONALMENTE (2026-12-07) |
-| A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
+| A3 — Retirada del token y operación | T20–T22 | En ejecución — T20 ACEPTADA FUNCIONALMENTE (2026-12-07); T21/T22 pendientes |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
 

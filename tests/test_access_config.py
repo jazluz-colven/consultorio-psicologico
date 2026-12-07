@@ -28,9 +28,12 @@ ACCESS_ENV_VARS = (
     "AUDIT_RETENTION_DAYS",
     "CSRF_SECRET",
     "SECRET_KEY",
+    # Retired in spec 020 T20, but still scrubbed for hygiene/security: a
+    # leftover value from the operator environment must not leak into the
+    # isolated process (RNF-7).
+    "CONSULTORIO_ADMIN_TOKEN",
     # Never inherit operational secrets into the isolated process (RNF-7):
     # a failure must not be able to dump them into the pytest report.
-    "CONSULTORIO_ADMIN_TOKEN",
     "AUTOMATION_WEBHOOK_AUTH_HEADER",
     "AUTOMATION_WEBHOOK_URL",
     # Keep unrelated configuration from interfering with the isolated load.
@@ -91,7 +94,6 @@ def _config_payload(**overrides: str) -> dict[str, Any]:
         "        'TESTING': TestConfig.TESTING,\n"
         "        'SESSION_COOKIE_SECURE': TestConfig.SESSION_COOKIE_SECURE,\n"
         "        'CSRF_SECRET': TestConfig.CSRF_SECRET,\n"
-        "        'CONSULTORIO_ADMIN_TOKEN': TestConfig.CONSULTORIO_ADMIN_TOKEN,\n"
         "    },\n"
         "}))\n"
     )
@@ -245,6 +247,8 @@ def test_production_accepts_secret_key_when_csrf_secret_is_missing() -> None:
 
 
 def test_test_config_is_local_and_does_not_inherit_admin_token() -> None:
+    from consultorio.config import Config, TestConfig
+
     payload = _config_payload()
     test_config = payload["TestConfig"]
 
@@ -254,5 +258,6 @@ def test_test_config_is_local_and_does_not_inherit_admin_token() -> None:
     assert test_config["CSRF_SECRET"]
     assert "test" in test_config["CSRF_SECRET"].lower()
     assert test_config["CSRF_SECRET"] != payload["Config"]["CSRF_SECRET"]
-    assert "CONSULTORIO_ADMIN_TOKEN" in test_config
-    assert test_config["CONSULTORIO_ADMIN_TOKEN"] == ""
+    # Spec 020 T20: the shared token is retired from Config and TestConfig.
+    assert not hasattr(Config, "CONSULTORIO_ADMIN_TOKEN")
+    assert not hasattr(TestConfig, "CONSULTORIO_ADMIN_TOKEN")

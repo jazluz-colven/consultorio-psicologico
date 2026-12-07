@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 from flask import Flask
@@ -15,6 +16,14 @@ def create_app(settings: Any = None) -> Flask:
         static_folder=str(Config.STATIC_DIR),
         template_folder=str(Config.TEMPLATES_DIR),
     )
+    # Spec 020 T20 (RF-17, plan §9.2): the shared token is retired. A leftover
+    # environment variable must not break the boot; it is ignored and never
+    # logged with its value.
+    if "CONSULTORIO_ADMIN_TOKEN" in os.environ:
+        app.logger.warning(
+            "CONSULTORIO_ADMIN_TOKEN está definida y ya no se usa; "
+            "retírala del entorno."
+        )
     app.config.from_object(Config)
     if settings is not None:
         app.config.from_object(settings)
