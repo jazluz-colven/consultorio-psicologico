@@ -21,6 +21,7 @@ database mocks. Only the pre-existing ``automation_service``/``admin`` service
 mocks used by the 018 suite are kept, and they never replace persistence.
 """
 
+import logging
 import re
 from datetime import date, timedelta
 from unittest import mock
@@ -33,15 +34,18 @@ from consultorio.content import access_content
 from consultorio.content import admin_content as ac
 from consultorio.content.appointment_content import (
     BOOKING_HOURS,
+    MSG_PERSISTENCE_UNAVAILABLE,
     STATUS_CANCELLED,
     STATUS_CANCELLED_LABEL,
     STATUS_CONFIRMED_LABEL,
 )
 from consultorio.content.services_catalog import SERVICES_CATALOG
+from consultorio.errors import PersistenceUnavailable
 from consultorio.persistence import access_repository
 from consultorio.persistence import appointments_repository as repository
 from consultorio.persistence.appointments_repository import Appointment
 from consultorio.services import audit_service, automation_service, session_service
+from consultorio.services.appointment_service import SLOT_TAKEN
 from consultorio.services.email_service import format_spanish_date
 from consultorio.services.session_service import SESSION_COOKIE_NAME
 from consultorio.web import admin as admin_module
@@ -1105,3 +1109,504 @@ def test_tc_020_028_reprogramacion_conflicto_y_validacion(
         target.id, _database(admin_app)
     )
     assert current is not None and current.status == "confirmed"
+
+
+# ---------------------------------------------------------------------------
+# TC-020-031 — cancellation audit shares the cancellation transaction
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_031_cancelacion_auditada_en_la_misma_transaccion(
+    admin_app, admin_client, monkeypatch
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+    csrf_token = created_session.session.csrf_token
+
+    created = _insert_appointment(admin_app, "09:00")
+    response = admin_client.post(
+        f"/admin/citas/{created.id}/cancelar",
+        data={"csrf_token": csrf_token},
+    )
+    assert response.status_code == 200
+    assert ac.ADMIN_CANCEL_SUCCESS in response.get_data(as_text=True)
+
+    rows = [
+        row
+        for row in _audit_rows(admin_app)
+        if row.action == "appointment_cancel"
+    ]
+    assert len(rows) == 1
+    entry = rows[0]
+    assert entry.result == "success"
+    assert entry.reason is None
+    assert entry.actor_username == account.username
+    assert entry.actor_account_id == account.id
+    assert entry.resource_type == "appointment"
+    assert entry.resource_id == str(created.id)
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == STATUS_CANCELLED
+    assert _event_counts(admin_app).get("appointment.cancelled") == 1
+
+    # Forced audit-insert failure inside the cancellation transaction: the
+    # UPDATE and the pending event must roll back together with the audit row.
+    victim = _insert_appointment(admin_app, "09:30")
+
+    def _fail_audit(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("audit insert failed")
+
+    monkeypatch.setattr(access_repository, "insert_audit", _fail_audit)
+    failed = admin_client.post(
+        f"/admin/citas/{victim.id}/cancelar",
+        data={"csrf_token": csrf_token},
+    )
+
+    assert failed.status_code == 503
+    assert access_content.ACCESS_OPERATION_FAILED in failed.get_data(
+        as_text=True
+    )
+    _assert_headers(failed)
+    victim_current = repository.get_appointment_by_id(
+        victim.id, _database(admin_app)
+    )
+    assert victim_current is not None
+    assert victim_current.status == "confirmed"
+    assert _event_counts(admin_app).get("appointment.cancelled") == 1
+    victim_rows = [
+        row
+        for row in _audit_rows(admin_app)
+        if row.action == "appointment_cancel"
+        and row.resource_id == str(victim.id)
+    ]
+    assert victim_rows == []
+
+
+def test_tc_020_031_fallo_no_auditoria_conserva_su_tipo(admin_app) -> None:
+    """Only the audit INSERT is translated to ``AuditUnavailable``.
+
+    A REAL ``UNIQUE(event_id)`` violation in the pending-event INSERT (no
+    persistence mock) must keep its driver type. Otherwise a non-audit failure
+    would be hidden behind an "audit unavailable" 503.
+    """
+    import psycopg.errors as pg_errors
+
+    from consultorio.persistence import automation_events_repository as events_repo
+    from consultorio.services.audit_service import AuditEntry
+
+    account = _make_account(admin_app)
+    created = _insert_appointment(admin_app, "11:30")
+    event_id = f"appointment.cancelled:{created.id}:v1"
+    assert (
+        events_repo.insert_event(
+            event_id,
+            "appointment.cancelled",
+            1,
+            created.id,
+            _database(admin_app),
+        )
+        is True
+    )
+    entry = AuditEntry(
+        action="appointment_cancel",
+        result="success",
+        actor_username=account.username,
+        actor_account_id=account.id,
+        resource_type="appointment",
+        resource_id=str(created.id),
+    )
+
+    with pytest.raises(pg_errors.UniqueViolation):
+        admin_module.cancel_appointment(
+            created.id,
+            _database(admin_app),
+            "",
+            3.0,
+            "",
+            audit_entry=entry,
+        )
+
+    current = repository.get_appointment_by_id(
+        created.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+    assert [
+        row
+        for row in _audit_rows(admin_app)
+        if row.action == "appointment_cancel"
+    ] == []
+
+
+# ---------------------------------------------------------------------------
+# TC-020-030 — cancellation and reschedule are fail-closed on audit outage
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_030_fallo_auditoria_bloquea_cancelar_y_reprogramar(
+    admin_app, admin_client, monkeypatch
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+    csrf_token = created_session.session.csrf_token
+
+    def _fail_audit(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("audit insert failed")
+
+    # Cancellation: the audit row is part of the business transaction.
+    cancel_target = _insert_appointment(admin_app, "10:00")
+    monkeypatch.setattr(access_repository, "insert_audit", _fail_audit)
+    cancelled = admin_client.post(
+        f"/admin/citas/{cancel_target.id}/cancelar",
+        data={"csrf_token": csrf_token},
+    )
+    assert cancelled.status_code == 503
+    assert access_content.ACCESS_OPERATION_FAILED in cancelled.get_data(
+        as_text=True
+    )
+    _assert_headers(cancelled)
+    current = repository.get_appointment_by_id(
+        cancel_target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+    assert _event_counts(admin_app) == {}
+    assert _audit_rows(admin_app) == []
+
+    # Reschedule: the ``pending`` row is written before any effect; if that
+    # insert fails nothing is cancelled or created.
+    monkeypatch.undo()
+    reschedule_target = _insert_appointment(admin_app, "11:00")
+    appointments_before = _appointment_count(admin_app)
+    monkeypatch.setattr(audit_service, "insert_audit", _fail_audit)
+    rescheduled = admin_client.post(
+        f"/admin/citas/{reschedule_target.id}/reprogramar",
+        data=_reschedule_data(csrf_token, slot="11:30"),
+    )
+    assert rescheduled.status_code == 503
+    assert access_content.ACCESS_OPERATION_FAILED in rescheduled.get_data(
+        as_text=True
+    )
+    _assert_headers(rescheduled)
+    current = repository.get_appointment_by_id(
+        reschedule_target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == "confirmed"
+    assert _appointment_count(admin_app) == appointments_before
+    assert _event_counts(admin_app) == {}
+    assert _audit_rows(admin_app) == []
+
+
+# ---------------------------------------------------------------------------
+# TC-020-032 — reschedule uses one pending row closed to success/partial
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_032_reprogramacion_pending_exito_y_parcial(
+    admin_app, admin_client, monkeypatch
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+    csrf_token = created_session.session.csrf_token
+
+    def _reschedule_rows(app, appointment_id: int) -> list:
+        return [
+            row
+            for row in _audit_rows(app)
+            if row.action == "appointment_reschedule"
+            and row.resource_id == str(appointment_id)
+        ]
+
+    # Success: the pending row exists before cancel_appointment() has any
+    # effect and is closed in place to success afterwards.
+    target = _insert_appointment(admin_app, "09:00")
+    observed: list[str] = []
+    real_cancel = admin_module.cancel_appointment
+
+    def spy_cancel(*args: object, **kwargs: object):
+        pending = _reschedule_rows(admin_app, target.id)
+        assert len(pending) == 1
+        assert pending[0].result == "pending"
+        observed.append(pending[0].result)
+        return real_cancel(*args, **kwargs)
+
+    monkeypatch.setattr(admin_module, "cancel_appointment", spy_cancel)
+    success = admin_client.post(
+        f"/admin/citas/{target.id}/reprogramar",
+        data=_reschedule_data(csrf_token, slot="14:30"),
+    )
+    assert success.status_code == 200
+    assert re.search(
+        r"Cita reprogramada\. Nueva cita #(\d+)\.",
+        success.get_data(as_text=True),
+    ) is not None
+    assert observed == ["pending"]
+    rows = _reschedule_rows(admin_app, target.id)
+    assert len(rows) == 1
+    assert rows[0].result == "success"
+    assert rows[0].reason is None
+
+    # Partial: the slot is lost after the cancellation. The single row is
+    # closed as partial/slot_taken and no second reschedule row is written.
+    monkeypatch.undo()
+    race_target = _insert_appointment(admin_app, "15:30")
+    monkeypatch.setattr(
+        admin_module, "create_booking", lambda *_args, **_kwargs: SLOT_TAKEN
+    )
+    partial = admin_client.post(
+        f"/admin/citas/{race_target.id}/reprogramar",
+        data=_reschedule_data(csrf_token, slot="16:00"),
+    )
+    assert partial.status_code == 200
+    assert ac.ADMIN_SLOT_TAKEN in partial.get_data(as_text=True)
+    current = repository.get_appointment_by_id(
+        race_target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == STATUS_CANCELLED
+    rows = _reschedule_rows(admin_app, race_target.id)
+    assert len(rows) == 1
+    assert rows[0].result == "partial"
+    assert rows[0].reason == "slot_taken"
+
+    # Final close failure after the effects: the appointment is already
+    # rescheduled, the row stays visible as pending and the answer is 503.
+    monkeypatch.undo()
+    closing_target = _insert_appointment(admin_app, "10:00")
+    appointments_before = _appointment_count(admin_app)
+
+    def _fail_close(*_args: object, **_kwargs: object) -> bool:
+        raise RuntimeError("audit close failed")
+
+    monkeypatch.setattr(
+        audit_service, "update_audit_result", _fail_close
+    )
+    closing = admin_client.post(
+        f"/admin/citas/{closing_target.id}/reprogramar",
+        data=_reschedule_data(csrf_token, slot="10:30"),
+    )
+    assert closing.status_code == 503
+    assert access_content.ACCESS_OPERATION_FAILED in closing.get_data(
+        as_text=True
+    )
+    _assert_headers(closing)
+    current = repository.get_appointment_by_id(
+        closing_target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == STATUS_CANCELLED
+    assert _appointment_count(admin_app) == appointments_before + 1
+    rows = _reschedule_rows(admin_app, closing_target.id)
+    assert len(rows) == 1
+    assert rows[0].result == "pending"
+
+
+def test_tc_020_032_reprogramacion_parcial_persistencia_indisponible(
+    admin_app, admin_client, monkeypatch
+) -> None:
+    """``create_booking`` outage after cancelling: partial/persistence_unavailable.
+
+    The original appointment is already cancelled, so the single ``pending``
+    audit row is closed to ``partial/persistence_unavailable`` before the
+    ``PersistenceUnavailable`` reaches the global handler. That handler (not the
+    route's ``AuditUnavailable`` path) answers ``503`` with the persistence
+    literal, never ``ACCESS_OPERATION_FAILED``.
+    """
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
+    target = _insert_appointment(admin_app, "09:00")
+    appointments_before = _appointment_count(admin_app)
+
+    def _fail_create(*_args: object, **_kwargs: object):
+        raise PersistenceUnavailable("database down")
+
+    monkeypatch.setattr(admin_module, "create_booking", _fail_create)
+    response = admin_client.post(
+        f"/admin/citas/{target.id}/reprogramar",
+        data=_reschedule_data(
+            created_session.session.csrf_token, slot="15:00"
+        ),
+    )
+
+    assert response.status_code == 503
+    html = response.get_data(as_text=True)
+    assert MSG_PERSISTENCE_UNAVAILABLE in html
+    assert access_content.ACCESS_OPERATION_FAILED not in html
+    _assert_headers(response)
+
+    # The cancellation already happened and no new appointment was created.
+    current = repository.get_appointment_by_id(
+        target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == STATUS_CANCELLED
+    assert _appointment_count(admin_app) == appointments_before
+
+    rows = [
+        row
+        for row in _audit_rows(admin_app)
+        if row.action == "appointment_reschedule"
+    ]
+    assert len(rows) == 1
+    entry = rows[0]
+    assert entry.result == "partial"
+    assert entry.reason == "persistence_unavailable"
+    assert entry.actor_username == account.username
+    assert entry.actor_account_id == account.id
+    assert entry.resource_type == "appointment"
+    assert entry.resource_id == str(target.id)
+    stored = " ".join(
+        str(value)
+        for value in (
+            entry.action,
+            entry.result,
+            entry.reason,
+            entry.actor_username,
+            entry.resource_type,
+            entry.resource_id,
+        )
+        if value is not None
+    )
+    for value in (PATIENT_NAME, PATIENT_EMAIL, PATIENT_PHONE, DOCUMENT_NUMBER):
+        assert value not in stored
+
+
+def test_tc_020_032_reprogramacion_parcial_creacion_fallida(
+    admin_app, admin_client, monkeypatch
+) -> None:
+    """Generic ``create_booking`` failure: partial/create_failed and re-raise.
+
+    ``TESTING=True`` propagates the ``RuntimeError`` from the POST, but the
+    ``pending`` row is first closed to ``partial/create_failed``. The original
+    row stays cancelled, no new appointment exists and the row keeps only the
+    session actor and the internal id (no PII).
+    """
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
+    target = _insert_appointment(admin_app, "09:00")
+    appointments_before = _appointment_count(admin_app)
+
+    def _fail_create(*_args: object, **_kwargs: object):
+        raise RuntimeError("create failed")
+
+    monkeypatch.setattr(admin_module, "create_booking", _fail_create)
+    with pytest.raises(RuntimeError):
+        admin_client.post(
+            f"/admin/citas/{target.id}/reprogramar",
+            data=_reschedule_data(
+                created_session.session.csrf_token, slot="15:00"
+            ),
+        )
+
+    current = repository.get_appointment_by_id(
+        target.id, _database(admin_app)
+    )
+    assert current is not None and current.status == STATUS_CANCELLED
+    assert _appointment_count(admin_app) == appointments_before
+
+    rows = [
+        row
+        for row in _audit_rows(admin_app)
+        if row.action == "appointment_reschedule"
+    ]
+    assert len(rows) == 1
+    entry = rows[0]
+    assert entry.result == "partial"
+    assert entry.reason == "create_failed"
+    assert entry.actor_username == account.username
+    assert entry.actor_account_id == account.id
+    assert entry.resource_type == "appointment"
+    assert entry.resource_id == str(target.id)
+    stored = " ".join(
+        str(value)
+        for value in (
+            entry.action,
+            entry.result,
+            entry.reason,
+            entry.actor_username,
+            entry.resource_type,
+            entry.resource_id,
+        )
+        if value is not None
+    )
+    for value in (PATIENT_NAME, PATIENT_EMAIL, PATIENT_PHONE, DOCUMENT_NUMBER):
+        assert value not in stored
+
+
+# ---------------------------------------------------------------------------
+# TC-020-043 — detail read is audited best-effort, never blocking the GET
+# ---------------------------------------------------------------------------
+
+
+def test_tc_020_043_detalle_auditado_best_effort(
+    admin_app, admin_client, monkeypatch, caplog
+) -> None:
+    account = _make_account(admin_app)
+    created_session = _make_session(admin_app, account)
+    _authorize(admin_client, created_session)
+
+    created = _insert_appointment(admin_app, "09:00")
+    found = admin_client.get(f"/admin/citas/{created.id}")
+    assert found.status_code == 200
+
+    rows = [
+        row
+        for row in _audit_rows(admin_app)
+        if row.action == "appointment_detail"
+    ]
+    assert len(rows) == 1
+    assert rows[0].result == "success"
+    assert rows[0].reason is None
+    assert rows[0].actor_username == account.username
+    assert rows[0].actor_account_id == account.id
+    assert rows[0].resource_type == "appointment"
+    assert rows[0].resource_id == str(created.id)
+
+    missing = admin_client.get(f"/admin/citas/{MISSING_ID}")
+    assert missing.status_code == 404
+    rows = [
+        row
+        for row in _audit_rows(admin_app)
+        if row.action == "appointment_detail"
+    ]
+    assert len(rows) == 2
+    assert rows[0].result == "failure"
+    assert rows[0].reason == "not_found"
+    assert rows[0].resource_id == str(MISSING_ID)
+
+    # Forced audit failure: the 404 still renders, the row is not written and
+    # the WARNING carries only action/actor/reason/exception class.
+    def _fail_audit(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("audit insert failed")
+
+    monkeypatch.setattr(audit_service, "insert_audit", _fail_audit)
+    with caplog.at_level(
+        logging.WARNING, logger="consultorio.services.audit_service"
+    ):
+        degraded = admin_client.get(f"/admin/citas/{MISSING_ID}")
+    assert degraded.status_code == 404
+    assert ac.ADMIN_APPOINTMENT_NOT_FOUND in degraded.get_data(as_text=True)
+    assert len(
+        [
+            row
+            for row in _audit_rows(admin_app)
+            if row.action == "appointment_detail"
+        ]
+    ) == 2
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == "consultorio.services.audit_service"
+    ]
+    assert warnings
+    message = warnings[-1].getMessage()
+    assert "appointment_detail" in message
+    assert account.username in message
+    assert "not_found" in message
+    assert "RuntimeError" in message
+    assert PATIENT_NAME not in message
+    assert PATIENT_EMAIL not in message
+    assert DOCUMENT_NUMBER not in message

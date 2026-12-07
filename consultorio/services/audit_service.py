@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Mapping
 
+from consultorio.errors import AuditUnavailable
 from consultorio.persistence.access_repository import (
     DatabaseResource,
     delete_audit_before,
@@ -36,6 +37,7 @@ from consultorio.persistence.access_repository import (
     normalize_username,
     query_audit,
     transaction_scope,
+    update_audit_result,
 )
 from consultorio.services import access_time
 
@@ -79,6 +81,9 @@ REASONS: frozenset[str] = frozenset(
     }
 )
 RESOURCE_TYPES: frozenset[str] = frozenset({"appointment"})
+
+#: Results a ``pending`` row may be closed with (Spec 020 T19, plan §8.3).
+FINAL_RESULTS: frozenset[str] = frozenset({"success", "partial"})
 
 DEFAULT_QUERY_LIMIT: int = 200
 MAX_QUERY_LIMIT: int = 1000
@@ -238,6 +243,44 @@ def write_in_transaction(connection: Any, entry: AuditEntry) -> int:
         resource_id=entry.resource_id,
         occurred_at=entry.occurred_at,
     )
+
+
+def update_result(
+    audit_id: int,
+    *,
+    result: str,
+    reason: str | None = None,
+    database: DatabaseResource,
+) -> None:
+    """Close an existing audit row with its final result (T19, plan §8.3).
+
+    The reschedule flow writes a ``pending`` row before any effect and closes
+    it in place with ``success`` or ``partial``. ``result`` must belong to the
+    small final catalogue (``success``/``partial``), ``reason`` to the closed
+    reason catalogue and ``audit_id`` to a positive integer; those are
+    programming errors and raise ``ValueError``. An unknown id or a failing
+    UPDATE raises :class:`AuditUnavailable` so the route answers ``503`` and
+    the still-visible ``pending`` row is never hidden.
+    """
+    if (
+        isinstance(audit_id, bool)
+        or not isinstance(audit_id, int)
+        or audit_id <= 0
+    ):
+        raise ValueError("audit_id debe ser un entero positivo.")
+    if not isinstance(result, str) or result not in FINAL_RESULTS:
+        raise ValueError("result final no pertenece al catálogo de auditoría.")
+    if reason is not None and (
+        not isinstance(reason, str) or reason not in REASONS
+    ):
+        raise ValueError("reason no pertenece al catálogo de auditoría.")
+
+    try:
+        updated = update_audit_result(audit_id, result, reason, database)
+    except Exception as exc:  # noqa: BLE001 - translate audit outage
+        raise AuditUnavailable("La auditoría no está disponible.") from exc
+    if not updated:
+        raise AuditUnavailable("No se pudo actualizar la auditoría.")
 
 
 def write_best_effort(entry: AuditEntry, database: DatabaseResource) -> int | None:

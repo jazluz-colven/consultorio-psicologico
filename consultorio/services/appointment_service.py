@@ -212,6 +212,7 @@ def cancel_appointment(
     automation_url: str = "",
     automation_timeout: float = 3.0,
     automation_auth_header: str = "",
+    audit_entry: "AuditEntry | None" = None,
 ) -> Appointment | str:
     """Atomically move a confirmed appointment to cancelled (spec 010 RF-1).
 
@@ -220,6 +221,15 @@ def cancel_appointment(
     emitted first and the cancellation e-mail second (RF-8, F2-D1); both are
     best-effort and only attempted on the first successful transition
     (RF-4, D6/D7).
+
+    ``audit_entry`` is optional (Spec 020 T19, plan §8.3): when supplied, the
+    audit row is inserted inside the same transaction that cancels the
+    appointment and registers its pending event. If that INSERT fails, the
+    whole transaction rolls back (the appointment stays ``confirmed``) and the
+    failure is translated to :class:`AuditUnavailable` so the 020 route answers
+    ``503`` (RF-22). A real persistence outage keeps propagating as
+    ``PersistenceUnavailable``. Callers without an audit entry (010/017/018)
+    keep the previous behavior unchanged.
     """
     appointment = repository.get_appointment_by_id(appointment_id, database)
     if appointment is None:
@@ -231,6 +241,7 @@ def cancel_appointment(
         CANCELLED_EVENT_TYPE,
         CANCELLED_EVENT_VERSION,
         database,
+        audit_entry=audit_entry,
     )
     if updated is None:
         # already cancelled / concurrent cancellation: no second notification

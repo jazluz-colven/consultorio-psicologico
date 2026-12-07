@@ -10,9 +10,12 @@ parameter accepts a ``Database`` or a ``DatabaseTarget`` (plan D13).
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Iterator, Mapping
 
 from consultorio.persistence.database import Database, DatabaseTarget
+
+if TYPE_CHECKING:  # avoid importing the service layer at runtime (no cycle)
+    from consultorio.services.audit_service import AuditEntry
 
 DatabaseResource = Database | DatabaseTarget
 
@@ -228,6 +231,7 @@ def update_appointment_status_with_pending_event(
     event_type: str,
     event_version: int,
     database: DatabaseResource,
+    audit_entry: "AuditEntry | None" = None,
 ) -> Appointment | None:
     """Cancel the appointment and register its pending automation event in the
     SAME connection/transaction (spec 010 RF-11/RF-12, F2-D11; plan D5).
@@ -235,10 +239,18 @@ def update_appointment_status_with_pending_event(
     «Sin traza local, sin cancelación confirmada»: the status transition and
     the `pending` event row are committed together, or not at all.
 
+    The optional ``audit_entry`` (Spec 020 T19, plan §8.3) makes the audit row
+    part of the same transaction: when it is supplied, the ``audit_log`` INSERT
+    runs after the status UPDATE and the pending event INSERT. A failure of any
+    of those three statements rolls the whole transaction back and propagates,
+    so a cancellation is never confirmed without its audit row (RF-22). The
+    default ``None`` keeps the existing 010/018 callers unchanged.
+
     Returns the updated appointment, or None when the row does not exist or is
-    not 'confirmed' (no event is registered in that case). If the event INSERT
-    fails, the whole transaction is rolled back — the appointment is NOT
-    cancelled — and the error propagates (RF-12).
+    not 'confirmed' (no event or audit is registered in that case). If the
+    event INSERT or the audit INSERT fails, the whole transaction is rolled
+    back — the appointment is NOT cancelled — and the error propagates
+    (RF-12/RF-22).
     """
     with _scope(database, write=True) as connection:
         cursor = _run(
@@ -262,7 +274,35 @@ def update_appointment_status_with_pending_event(
             """,
             (event_id, event_type, event_version, appointment_id),
         )
-        # Commit conjunto al salir del contexto: o ambas confirmadas o ninguna.
-        # Un fallo del INSERT revierte TODO y propaga (RF-12); la publicación
-        # (POST) ocurre después del commit, fuera de esta transacción (RF-11).
+        if audit_entry is not None:
+            # Deferred imports so this persistence module never depends on the
+            # service layer at import time (and tests can force the audit
+            # INSERT to fail without replacing the database).
+            from consultorio.errors import AuditUnavailable
+            from consultorio.persistence import access_repository as access_repo
+
+            try:
+                access_repo.insert_audit(
+                    connection,
+                    actor_account_id=audit_entry.actor_account_id,
+                    actor_username=audit_entry.actor_username,
+                    action=audit_entry.action,
+                    result=audit_entry.result,
+                    reason=audit_entry.reason,
+                    resource_type=audit_entry.resource_type,
+                    resource_id=audit_entry.resource_id,
+                    occurred_at=audit_entry.occurred_at,
+                )
+            except Exception as exc:  # noqa: BLE001 - only the audit INSERT
+                # Translate ONLY the audit INSERT failure. A failure of the
+                # status UPDATE or the event INSERT above keeps its own type,
+                # so callers can distinguish a real audit outage from any
+                # other persistence/programming error (RF-22, T19).
+                raise AuditUnavailable(
+                    "La auditoría no está disponible."
+                ) from exc
+        # Commit conjunto al salir del contexto: o todas confirmadas o ninguna.
+        # Un fallo del INSERT revierte TODO y propaga (RF-12/RF-22); la
+        # publicación (POST) ocurre después del commit, fuera de esta
+        # transacción (RF-11).
     return get_appointment_by_id(appointment_id, database)

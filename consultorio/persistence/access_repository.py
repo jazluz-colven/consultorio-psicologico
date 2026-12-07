@@ -777,6 +777,30 @@ def insert_audit(
     return int(row["id"])
 
 
+def update_audit_result(
+    audit_id: int,
+    result: str,
+    reason: str | None,
+    database: DatabaseResource,
+) -> bool:
+    """Close an existing audit row with its final ``result`` and ``reason``.
+
+    Used by the Spec 020 reschedule flow to turn the ``pending`` row written
+    before the effects into ``success`` or ``partial`` (plan §8.3). The row is
+    updated in place, so one operation never leaves two audit rows. Returns
+    ``True`` only when exactly one row was updated; an unknown id returns
+    ``False`` without writing. The catalogue and the id contract belong to
+    ``audit_service.update_result``; this helper only executes the SQL.
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            "UPDATE audit_log SET result = %s, reason = %s WHERE id = %s",
+            (result, reason, audit_id),
+        )
+        return cursor.rowcount == 1
+
+
 def query_audit(
     database: DatabaseResource,
     *,

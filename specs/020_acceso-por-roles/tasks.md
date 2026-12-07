@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19 pendiente.**
+> **Estado: autorizadas — A1 completada; A2 completada; A3 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19 ACEPTADA FUNCIONALMENTE (2026-12-07); commit de cierre en `main`, sin push. A3 (T20-T22) autorizada.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -454,6 +454,24 @@ en `web/admin.py`; TC-020-013..033, TC-020-036 y TC-020-043 en verde.
 - **Hecho cuando:** un fallo de auditoría en cancelación deja la cita sin
   cancelar, uno en el detalle no impide abrir la cita y deja `WARNING`, y la
   reprogramación deja rastro `pending` y cierre final.
+- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-07); commit de cierre en `main`, sin push.
+  `audit_entry` opcional conserva los llamadores 010/017/018; cancelación y
+  reprogramación fail-closed (`503 ACCESS_OPERATION_FAILED`), detalle
+  `write_best_effort`; reprogramación con una única fila `pending` cerrada a
+  `success` o `partial` (`slot_taken`, `not_found`, `validation_error`,
+  `create_failed`, `persistence_unavailable`). Solo el `INSERT` de auditoría se
+  traduce a `AuditUnavailable`; los demás fallos conservan su tipo. 7 pruebas
+  T19 (TC-020-030/031/032/043, incluida una de fallo no-auditoría y las dos
+  ramas parciales de creación), regresión 018/010 **75 PASS** y suite
+  **773/0/0** con PostgreSQL real. Evidencia:
+  `docs/evidencias/hu-020/t19-auditoria-acciones-018.md`. T20 no se tocó y no
+  hubo commit ni push. Revisor **APROBADO (2026-12-05)** y re-revisión
+  focalizada **APROBADO (2026-12-07)**, sin defectos bloqueantes; la segunda
+  reejecutó 7 T19, 75 de regresión y 773 de suite. Cobertura
+  `partial/create_failed` y `partial/persistence_unavailable` cerrada. No
+  bloqueantes por diseño: `cancel_appointment` intermedio puede dejar
+  `pending`; `update_result` traduce `PersistenceUnavailable` a
+  `AuditUnavailable`.
 
 ### Subfase A3 — Retirada del token y operación (T20–T22)
 
@@ -623,7 +641,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 | Fase | Tareas | Estado |
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
-| A2 — Enforcement de acceso y protección 018 | T11–T19 | En ejecución — T11–T12 PASS; T13–T17 ACEPTADAS; T18 ACEPTADA FUNCIONALMENTE; T19 pendiente |
+| A2 - Enforcement de acceso y protección 018 | T11-T19 | Completada - T11-T12 PASS; T13-T17 ACEPTADAS; T18 ACEPTADA FUNCIONALMENTE; T19 ACEPTADA FUNCIONALMENTE (2026-12-07) |
 | A3 — Retirada del token y operación | T20–T22 | Autorizada, pendiente de ejecución; depende de A2 |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
@@ -643,7 +661,10 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   regresión **128 PASS**, suite **766/0/0**, revisor **APROBADO**; commit de
   cierre; sin push. Corrección de alcance 2026-12-04: matriz §14.2 completada con
   `test_tc_020_025_matriz_csrf_y_reprogramar_018` (sin defectos de producción).
-  T19 pendiente.
+  **T19 ACEPTADA FUNCIONALMENTE (2026-12-07)**: 7 pruebas T19, regresión
+  018/010 **75 PASS** y suite **773/0/0** con PostgreSQL real; commit de
+  cierre en main, sin push.
+  **APROBADO**, sin defectos bloqueantes.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación

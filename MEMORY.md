@@ -1084,6 +1084,22 @@ aporte.
   en `test_admin_routes.py` y **766/0/0** en la suite completa.
   **ACEPTADA FUNCIONALMENTE (2026-12-04).** Commit de cierre en `main`;
   **sin push**.
+  **T19 IMPLEMENTADA - PASS (2026-12-05); REVISIÓN TÉCNICA APROBADA; ACEPTADA
+  FUNCIONALMENTE (2026-12-07)**: auditoría `appointment_detail` best-effort
+  (`WARNING`, no bloquea), cancelación en la misma transacción (`audit_entry`
+  opcional) y reprogramación con una fila `pending` cerrada a
+  `success`/`partial`; fallo de auditoría mutuo → `503 ACCESS_OPERATION_FAILED`
+  sin efectos (o `pending` visible si falla el cierre final). Solo el `INSERT`
+  de auditoría se traduce a `AuditUnavailable`; los demás fallos conservan su
+  tipo. 7 tests T19, regresión 018/010 **75 PASS**, suite **773/0/0** con
+  PostgreSQL real. `@revisor` **APROBADO (2026-12-05)** y re-revisión
+  focalizada **APROBADO (2026-12-07)**, sin defectos bloqueantes; la segunda
+  reejecutó 7 T19, 75 de regresión y 773 de suite. Cobertura
+  `partial/persistence_unavailable` y `partial/create_failed` cerrada con dos
+  pruebas deterministas. No bloqueantes por diseño: `cancel_appointment`
+  intermedio puede dejar `pending`; `update_result` traduce
+  `PersistenceUnavailable` a `AuditUnavailable`. Evidencia
+  `t19-auditoria-acciones-018.md`. T20 no tocada; commit de cierre en main; **sin push**.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
