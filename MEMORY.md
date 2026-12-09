@@ -1110,6 +1110,12 @@ aporte.
   de regresión y suite **777/0/0** con PostgreSQL real. Evidencia
   `t20-retirada-token.md`. T21/T22 no tocadas; pendiente T22:
   `docs/operaciones/postgresql.md`. Revisor **APROBADO (2026-12-07)**, sin defectos bloqueantes; reejecutó 53/73/80 y 777 PASS. Commit de cierre en main; sin push.
+  **T21 ACEPTADA FUNCIONALMENTE (2026-12-07)**: purga de auditoría >365 días con
+  `--dry-run`/batching y `--confirm-backup`, intentos >30 días, sesiones >1 día,
+  consulta técnica read-only con filtros/límite y `docs/operaciones/auditoria-020.md`.
+  60 pruebas T21, regresión 148 y suite **837/0/0**; revisor **APROBADO**; D-21-1
+  (guardia de copia antes de abrir BD) corregido. T22 pendiente; commit de cierre
+  en main, sin push.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.

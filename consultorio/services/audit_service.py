@@ -32,7 +32,9 @@ from typing import Any, Mapping
 from consultorio.errors import AuditUnavailable
 from consultorio.persistence.access_repository import (
     DatabaseResource,
+    count_audit_before,
     delete_audit_before,
+    delete_audit_before_batch,
     insert_audit,
     normalize_username,
     query_audit,
@@ -370,6 +372,8 @@ def purge_older_than(
     *,
     retention_days: int = DEFAULT_RETENTION_DAYS,
     now: datetime | None = None,
+    batch_size: int | None = None,
+    dry_run: bool = False,
 ) -> int:
     """Delete audit rows older than ``retention_days`` and return the count.
 
@@ -377,8 +381,16 @@ def purge_older_than(
     and the comparison is strict, so a row exactly at the cutoff is retained.
     Only ``audit_log`` is affected: accounts, sessions and login attempts are
     untouched (RNF-8, plan §11). ``retention_days`` must be an integer ``>= 1``;
-    a naive ``now`` is rejected. The policy and the backup requirement are
-    operational concerns of T21, not of this function.
+    a naive ``now`` is rejected. The purge is always by age, never by actor or
+    result.
+
+    ``dry_run=True`` returns the number of rows a real purge would delete
+    **without executing any DELETE** (T21). ``batch_size`` (optional, integer
+    ``>= 1``) deletes the oldest rows in short per-batch transactions instead of
+    one long ``DELETE`` over a large table; the returned count and the retained
+    boundary are identical to the single-statement mode. The backup
+    requirement is an operational concern of the T21 script, not of this
+    function.
     """
     if (
         isinstance(retention_days, bool)
@@ -386,7 +398,23 @@ def purge_older_than(
         or retention_days < 1
     ):
         raise ValueError("retention_days debe ser un entero mayor o igual a 1.")
+    if batch_size is not None and (
+        isinstance(batch_size, bool)
+        or not isinstance(batch_size, int)
+        or batch_size < 1
+    ):
+        raise ValueError("batch_size debe ser None o un entero mayor o igual a 1.")
 
     instant = access_time.now_utc() if now is None else _normalize_instant(now)
     cutoff = instant - timedelta(days=retention_days)
-    return delete_audit_before(cutoff, database)
+    if dry_run:
+        return count_audit_before(cutoff, database)
+    if batch_size is None:
+        return delete_audit_before(cutoff, database)
+
+    deleted = 0
+    while True:
+        removed = delete_audit_before_batch(cutoff, batch_size, database)
+        deleted += removed
+        if removed < batch_size:
+            return deleted

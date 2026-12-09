@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 completada; A3 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19 y T20 ACEPTADAS FUNCIONALMENTE (2026-12-07); commits de cierre en `main`, sin push. A3 (T20-T22) autorizada; T21/T22 pendientes.**
+> **Estado: autorizadas — A1 completada; A2 completada; A3 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19, T20 y T21 ACEPTADAS FUNCIONALMENTE (2026-12-07); commits de cierre en `main`, sin push. A3 (T20-T22) autorizada; T22 pendiente.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -516,6 +516,12 @@ no desplegar sin cuentas provisionadas; TC-020-034/035/037/039 en verde.
 - **Pruebas:** TC-020-034, TC-020-035, TC-020-039.
 - **Hecho cuando:** `--dry-run` informa sin borrar y la consulta devuelve solo
   las filas filtradas con tope.
+- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-07). 60 pruebas T21 PASS
+  (16 de mantenimiento), regresión focalizada **148 PASS** y suite **837/0/0**
+  con PostgreSQL real. Revisor **APROBADO (2026-12-07)**, sin defectos
+  bloqueantes; D-21-1 corregido con dos regresiones y NB-1 documentado. Evidencia:
+  `docs/evidencias/hu-020/t21-retencion-consulta-mantenimiento.md`. T22 pendiente;
+  commit de cierre en `main`, sin push.
 
 ### T22 — Documentación operativa, runbook de corte y verificación de secretos
 
@@ -649,7 +655,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
 | A2 - Enforcement de acceso y protección 018 | T11-T19 | Completada - T11-T12 PASS; T13-T17 ACEPTADAS; T18 ACEPTADA FUNCIONALMENTE; T19 ACEPTADA FUNCIONALMENTE (2026-12-07) |
-| A3 — Retirada del token y operación | T20–T22 | En ejecución — T20 ACEPTADA FUNCIONALMENTE (2026-12-07); T21/T22 pendientes |
+| A3 — Retirada del token y operación | T20–T22 | En ejecución — T20 y T21 ACEPTADAS FUNCIONALMENTE (2026-12-07); T22 pendiente |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
 
@@ -672,6 +678,9 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   018/010 **75 PASS** y suite **773/0/0** con PostgreSQL real; commit de
   cierre en main, sin push.
   **APROBADO**, sin defectos bloqueantes.
+  **T21 ACEPTADA FUNCIONALMENTE (2026-12-07)**: 60 pruebas T21, regresión
+  focalizada **148 PASS**, suite **837/0/0**, revisor **APROBADO**; D-21-1
+  corregido y NB-1 documentado. Commit de cierre en main, sin push.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación

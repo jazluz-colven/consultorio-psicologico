@@ -47,7 +47,7 @@ to the logs (RNF-7). The dummy hash is computed once, lazily, and never printed.
 import logging
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from consultorio.config import Config
@@ -56,6 +56,8 @@ from consultorio.persistence.access_repository import (
     Account,
     DatabaseResource,
     count_failures_in_window,
+    count_login_attempts_before,
+    delete_login_attempts_before,
     get_by_username,
     insert_login_attempt_in_transaction,
     normalize_username,
@@ -78,6 +80,9 @@ SUCCESS: str = "success"
 INVALID_CREDENTIALS: str = "invalid_credentials"
 BLOCKED: str = "blocked"
 CSRF_INVALID: str = "csrf_invalid"
+
+#: Login attempts are kept for 30 days (plan §11, RNF-8).
+LOGIN_ATTEMPT_RETENTION_DAYS: int = 30
 
 # Lazy cache for the dummy hash used when the account does not exist. It is
 # generated with the same scrypt cost as real hashes and never logged.
@@ -365,3 +370,49 @@ def authenticate(
     _cleanup_expired_sessions(database, instant)
 
     return LoginResult(outcome=SUCCESS, account=account, session=created)
+
+
+def _normalize_now(value: datetime) -> datetime:
+    """Return ``value`` as an aware UTC instant; reject naive datetimes.
+
+    The maintenance routine must never mix time zones (RNF-9). The message never
+    echoes the value.
+    """
+    if not isinstance(value, datetime):
+        raise ValueError("El instante debe ser un datetime.")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("El instante debe incluir zona horaria (aware).")
+    return value.astimezone(UTC)
+
+
+def purge_older_than(
+    database: DatabaseResource,
+    *,
+    retention_days: int = LOGIN_ATTEMPT_RETENTION_DAYS,
+    now: datetime | None = None,
+    dry_run: bool = False,
+) -> int:
+    """Delete login attempts older than ``retention_days`` and return the count.
+
+    T21 retention routine (plan §11): ``login_attempts`` is kept for 30 days.
+    The cutoff is ``now - retention_days`` (default ``access_time.now_utc()``)
+    and the comparison is strict, so a row exactly at the cutoff is retained.
+    Only ``login_attempts`` is affected: accounts, sessions and ``audit_log``
+    are untouched. ``retention_days`` must be an integer ``>= 1`` and a naive
+    ``now`` is rejected.
+
+    ``dry_run=True`` returns how many rows a real purge would delete without
+    executing any DELETE. No password, hash or username is ever logged.
+    """
+    if (
+        isinstance(retention_days, bool)
+        or not isinstance(retention_days, int)
+        or retention_days < 1
+    ):
+        raise ValueError("retention_days debe ser un entero mayor o igual a 1.")
+
+    instant = access_time.now_utc() if now is None else _normalize_now(now)
+    cutoff = instant - timedelta(days=retention_days)
+    if dry_run:
+        return count_login_attempts_before(cutoff, database)
+    return delete_login_attempts_before(cutoff, database)

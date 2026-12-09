@@ -470,6 +470,29 @@ def delete_expired_sessions(
         return int(cursor.rowcount)
 
 
+def count_expired_sessions(
+    cutoff: datetime, database: DatabaseResource
+) -> int:
+    """Count sessions that ``delete_expired_sessions`` would remove (T21).
+
+    Read-only: it uses the exact same predicate as the delete helper, so the
+    maintenance ``--dry-run`` reports the real number without touching any row
+    and the one-day rule is never duplicated in the script.
+    """
+    with _scope(database, write=False) as connection:
+        row = _run(
+            connection,
+            """
+            SELECT count(*) AS total
+              FROM sessions
+             WHERE absolute_expires_at < %s
+                OR (revoked_at IS NOT NULL AND revoked_at < %s)
+            """,
+            (cutoff, cutoff),
+        ).fetchone()
+    return int(row["total"])
+
+
 def insert_login_attempt_in_transaction(
     connection: Any,
     username: str,
@@ -570,6 +593,43 @@ def count_failures_in_window(
             (normalized, since, until, normalized),
         ).fetchone()
     return int(row["total"])
+
+
+def count_login_attempts_before(
+    cutoff: datetime, database: DatabaseResource
+) -> int:
+    """Count login attempts strictly older than ``cutoff`` (T21).
+
+    Read-only companion of ``delete_login_attempts_before``; it shares the exact
+    ``attempted_at < cutoff`` predicate so the maintenance ``--dry-run`` reports
+    the real number without deleting anything.
+    """
+    with _scope(database, write=False) as connection:
+        row = _run(
+            connection,
+            "SELECT count(*) AS total FROM login_attempts WHERE attempted_at < %s",
+            (cutoff,),
+        ).fetchone()
+    return int(row["total"])
+
+
+def delete_login_attempts_before(
+    cutoff: datetime, database: DatabaseResource
+) -> int:
+    """Delete login attempts strictly older than ``cutoff`` and return the count.
+
+    Only ``login_attempts`` is touched: accounts, sessions and audit rows keep
+    their data. The comparison is strict (``<``), so a row exactly at the cutoff
+    instant is retained. The 30-day policy belongs to
+    ``login_service.purge_older_than`` (plan §11, RNF-8).
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            "DELETE FROM login_attempts WHERE attempted_at < %s",
+            (cutoff,),
+        )
+        return int(cursor.rowcount)
 
 
 def insert_account_in_transaction(
@@ -866,5 +926,50 @@ def delete_audit_before(cutoff: datetime, database: DatabaseResource) -> int:
             connection,
             "DELETE FROM audit_log WHERE occurred_at < %s",
             (cutoff,),
+        )
+        return int(cursor.rowcount)
+
+
+def count_audit_before(cutoff: datetime, database: DatabaseResource) -> int:
+    """Count audit rows strictly older than ``cutoff`` (T21, ``--dry-run``).
+
+    Read-only companion of ``delete_audit_before``; it shares the strict
+    ``occurred_at < cutoff`` predicate so the maintenance script can report the
+    exact number of rows a real purge would delete without running any DELETE.
+    """
+    with _scope(database, write=False) as connection:
+        row = _run(
+            connection,
+            "SELECT count(*) AS total FROM audit_log WHERE occurred_at < %s",
+            (cutoff,),
+        ).fetchone()
+    return int(row["total"])
+
+
+def delete_audit_before_batch(
+    cutoff: datetime, batch_size: int, database: DatabaseResource
+) -> int:
+    """Delete at most ``batch_size`` audit rows older than ``cutoff`` (T21).
+
+    Runs one short transaction per call so a large retention purge does not hold
+    a single long ``DELETE`` over the whole table. The oldest rows are selected
+    with ``ORDER BY occurred_at, id LIMIT batch_size`` and then deleted; the
+    strict ``occurred_at < cutoff`` boundary is preserved. Returns the number of
+    rows removed by this batch. The caller loops until ``rowcount < batch_size``.
+    """
+    with transaction_scope(database) as connection:
+        cursor = _run(
+            connection,
+            """
+            DELETE FROM audit_log
+             WHERE id IN (
+                 SELECT id
+                   FROM audit_log
+                  WHERE occurred_at < %s
+                  ORDER BY occurred_at, id
+                  LIMIT %s
+             )
+            """,
+            (cutoff, batch_size),
         )
         return int(cursor.rowcount)

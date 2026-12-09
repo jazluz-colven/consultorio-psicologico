@@ -28,6 +28,7 @@ from consultorio.persistence.access_repository import (
     Account,
     DatabaseResource,
     Session,
+    count_expired_sessions,
     delete_expired_sessions,
     find_by_token_hash,
     get_by_id,
@@ -41,6 +42,11 @@ from consultorio.persistence.access_repository import (
 from consultorio.services import access_time
 
 SESSION_COOKIE_NAME: str = "consultorio_session"
+
+#: Expired/revoked sessions are removed one day after expiry/revocation
+#: (plan §11). The maintenance script reuses this value for its report, never
+#: by re-implementing the deletion predicate.
+SESSION_CLEANUP_RETENTION_DAYS: int = 1
 
 
 @dataclass(frozen=True)
@@ -301,8 +307,9 @@ def delete_expired(
     database: DatabaseResource,
     *,
     now: datetime | None = None,
+    dry_run: bool = False,
 ) -> int:
-    """Delete sessions expired or revoked more than one day ago (T10).
+    """Delete sessions expired or revoked more than one day ago (T10/T21).
 
     Removes rows with ``absolute_expires_at < now - 1 day`` or with
     ``revoked_at IS NOT NULL AND revoked_at < now - 1 day``. Active sessions,
@@ -310,7 +317,13 @@ def delete_expired(
     ``<=``) are kept. Returns the number of deleted rows. The opportunistic
     invocation after a successful login belongs to T14; this function only
     implements and tests the cleanup itself (TC-020-035).
+
+    ``dry_run=True`` (T21 maintenance) returns the number of rows that would be
+    removed **without deleting anything**; it reuses the same one-day rule (the
+    script never duplicates it).
     """
     instant = access_time.now_utc() if now is None else now
-    cutoff = instant - timedelta(days=1)
+    cutoff = instant - timedelta(days=SESSION_CLEANUP_RETENTION_DAYS)
+    if dry_run:
+        return count_expired_sessions(cutoff, database)
     return delete_expired_sessions(cutoff, database)
