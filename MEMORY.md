@@ -1120,17 +1120,25 @@ aporte.
   Neon/Render de cinco pasos, regla bloqueante, rollback y verificación de
   secretos; `postgresql.md` actualizado (tablas 020 y migraciones 1..9, sin
   `CONSULTORIO_ADMIN_TOKEN`). 24 pruebas documentales, regresión T8 38 y suite
-  **855/0/0**; revisor **APROBADO** (dos ciclos, sin bloqueantes). La ejecución
-  real del corte en Neon/Render queda pendiente de la usuaria. Commit de cierre
-  en main, sin push.
+  **855/0/0**; revisor **APROBADO** (dos ciclos, sin bloqueantes). Commit de
+  cierre en main, sin push.
+- **Corte 020 en producción EJECUTADO (2026-12-18)**: `origin/main` = `ebcba7a`
+  (push autorizado). Neon: migraciones `1..9`, cuentas `admin` (`administrator`)
+  y `psicologa` (`psychologist`) aprovisionadas y con cambio obligatorio
+  completado; auditoría 2 `account_provisioned`, 2 `password_change`, 4
+  `login/success`, 1 `login/failure`, 4 `logout`; 0 sesiones activas. Render:
+  `/acceso` 200; vías `?token=`, `X-Admin-Token` y `admin_token` → 401;
+  `CONSULTORIO_ADMIN_TOKEN` retirada por la operadora y servicio reiniciado.
+  Evidencia: `docs/evidencias/hu-020/corte-produccion-2026-12-18.md`; pendiente
+  commit/push de evidencia y MEMORY.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
 - **Producción (2026-11-18)**: la usuaria **no restaurará n8n en Render**; solo se
   mantendrán los despliegues de la app actualizados. Las notificaciones en producción
   quedan deshabilitadas (eventos `skipped`). La 020 ya no usa
-  `CONSULTORIO_ADMIN_TOKEN` (T20); T22 entrega el runbook para retirarlo del
-  entorno de Render (acción operativa pendiente de la usuaria).
+  `CONSULTORIO_ADMIN_TOKEN`; la variable fue retirada del entorno de Render el
+  2026-12-18 (paso 5 del runbook ejecutado).
 - **3.3**: verificado que no quedan ficheros `.db` en el repo. **018 T6** sigue parcial
   hasta la E2E con n8n local (restauración en curso). `chore/proyecto-docs`: **rescate
   selectivo ejecutado** — `6eec6af` (skill sdd) y `bd5313a` (.opencode) sobre `main`;
