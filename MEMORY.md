@@ -1114,17 +1114,23 @@ aporte.
   `--dry-run`/batching y `--confirm-backup`, intentos >30 días, sesiones >1 día,
   consulta técnica read-only con filtros/límite y `docs/operaciones/auditoria-020.md`.
   60 pruebas T21, regresión 148 y suite **837/0/0**; revisor **APROBADO**; D-21-1
-  (guardia de copia antes de abrir BD) corregido. T22 pendiente; commit de cierre
+  (guardia de copia antes de abrir BD) corregido. Commit de cierre en main, sin push.
+  **T22 ACEPTADA FUNCIONALMENTE (2026-12-17)**: `docs/operaciones/acceso-020.md`
+  con aprovisionamiento/reset, temporales por canal seguro, runbook de corte
+  Neon/Render de cinco pasos, regla bloqueante, rollback y verificación de
+  secretos; `postgresql.md` actualizado (tablas 020 y migraciones 1..9, sin
+  `CONSULTORIO_ADMIN_TOKEN`). 24 pruebas documentales, regresión T8 38 y suite
+  **855/0/0**; revisor **APROBADO** (dos ciclos, sin bloqueantes). La ejecución
+  real del corte en Neon/Render queda pendiente de la usuaria. Commit de cierre
   en main, sin push.
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
 - **Producción (2026-11-18)**: la usuaria **no restaurará n8n en Render**; solo se
   mantendrán los despliegues de la app actualizados. Las notificaciones en producción
-  quedan deshabilitadas (eventos `skipped`). Para conservar la gestión admin, la
-  usuaria añadirá `CONSULTORIO_ADMIN_TOKEN` como variable de entorno en Render
-  (acción manual pendiente); la 020 ya no usa el token (T20) y su retirada del
-  entorno de Render queda para T22.
+  quedan deshabilitadas (eventos `skipped`). La 020 ya no usa
+  `CONSULTORIO_ADMIN_TOKEN` (T20); T22 entrega el runbook para retirarlo del
+  entorno de Render (acción operativa pendiente de la usuaria).
 - **3.3**: verificado que no quedan ficheros `.db` en el repo. **018 T6** sigue parcial
   hasta la E2E con n8n local (restauración en curso). `chore/proyecto-docs`: **rescate
   selectivo ejecutado** — `6eec6af` (skill sdd) y `bd5313a` (.opencode) sobre `main`;

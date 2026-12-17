@@ -1,7 +1,7 @@
 # Tareas 020 — Acceso interno con usuarios, sesión y roles
 
 > Trazabilidad: **Spec 020 → `plan.md` (aprobado 2026-11-18) → estas tareas**.
-> **Estado: autorizadas — A1 completada; A2 completada; A3 en ejecución. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19, T20 y T21 ACEPTADAS FUNCIONALMENTE (2026-12-07); commits de cierre en `main`, sin push. A3 (T20-T22) autorizada; T22 pendiente.**
+> **Estado: autorizadas — A1 completada; A2 completada; A3 completada. T1–T16 completadas (T13–T16 aceptadas); T17 ACEPTADA FUNCIONALMENTE; T18 ACEPTADA FUNCIONALMENTE; T19, T20 y T21 ACEPTADAS FUNCIONALMENTE (2026-12-07); T22 ACEPTADA FUNCIONALMENTE (2026-12-17); commits de cierre en `main`, sin push. A3 (T20-T22) completada.**
 > El plan 020 fue aprobado por la usuaria el **2026-11-18**: **D6 aprobada**
 > (el éxito reinicia el conteo de fallos) y **D8 no adoptada** (fail-closed solo
 > en acciones mutables; lecturas con auditoría best-effort). Ninguna casilla se
@@ -542,6 +542,13 @@ no desplegar sin cuentas provisionadas; TC-020-034/035/037/039 en verde.
 - **Hecho cuando:** una persona puede provisionar/resetear siguiendo el
   documento, el runbook contiene los cinco pasos en orden y la advertencia
   bloqueante, y una búsqueda de secretos no encuentra valores.
+- **Estado:** ACEPTADA FUNCIONALMENTE (2026-12-17). 24 pruebas documentales PASS
+  (6 de T21 y 18 de T22), regresión T8 **38 PASS** y suite **855/0/0** con
+  PostgreSQL real. Revisor **APROBADO**; 5 hallazgos no bloqueantes corregidos
+  (referencias, comando `ensure_schema()`, rollback, pruebas y escaneo).
+  Evidencia: `docs/evidencias/hu-020/t22-documentacion-operativa-runbook.md`.
+  La ejecución real del corte en Neon/Render queda pendiente de la usuaria;
+  commit de cierre en `main`, sin push.
 
 ---
 
@@ -655,7 +662,7 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
 |---|---|---|
 | A1 — Fundamentos de acceso | T1–T10 | Completada — T1–T10 PASS |
 | A2 - Enforcement de acceso y protección 018 | T11-T19 | Completada - T11-T12 PASS; T13-T17 ACEPTADAS; T18 ACEPTADA FUNCIONALMENTE; T19 ACEPTADA FUNCIONALMENTE (2026-12-07) |
-| A3 — Retirada del token y operación | T20–T22 | En ejecución — T20 y T21 ACEPTADAS FUNCIONALMENTE (2026-12-07); T22 pendiente |
+| A3 — Retirada del token y operación | T20–T22 | Completada — T20 y T21 ACEPTADAS FUNCIONALMENTE (2026-12-07); T22 ACEPTADA FUNCIONALMENTE (2026-12-17) |
 | B — Agenda 011/012 | T23–T25 | **Bloqueada** |
 | C — Cierre | T26–T28 | Pendiente de A (y B para cierre completo) |
 
@@ -681,12 +688,16 @@ aceptación. Si B sigue bloqueada, la aceptación es **parcial** y así se decla
   **T21 ACEPTADA FUNCIONALMENTE (2026-12-07)**: 60 pruebas T21, regresión
   focalizada **148 PASS**, suite **837/0/0**, revisor **APROBADO**; D-21-1
   corregido y NB-1 documentado. Commit de cierre en main, sin push.
+  **T22 ACEPTADA FUNCIONALMENTE (2026-12-17)**: 24 pruebas documentales,
+  regresión T8 **38 PASS**, suite **855/0/0**, revisor **APROBADO**; runbook de
+  corte, regla bloqueante y retirada del token documentados. Commit de cierre en
+  main, sin push; ejecución real del corte pendiente de la usuaria.
 - Total: **28 tareas** en **3 fases** (Fase A dividida en A1/A2/A3, cada una con
   ≤10 tareas).
 - **RF-7 y RF-11:** cubiertos por diseño y prueba del guard (T13); verificación
   E2E pendiente (T23–T25).
-- **Runbook de corte:** entregable de T22; no se despliega 020 sin las cuentas
-  provisionadas en la base real.
+- **Runbook de corte:** entregado en `docs/operaciones/acceso-020.md` (T22); no
+  se despliega 020 sin las cuentas provisionadas en la base real.
 - **Decisiones:** **D6 aprobada** (el éxito reinicia el conteo de fallos) y
   **D8 no adoptada** (se mantiene el alcance de la spec: fail-closed solo en
   acciones mutables, RF-22; lecturas con auditoría best-effort y `WARNING`,

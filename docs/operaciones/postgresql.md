@@ -233,6 +233,16 @@ El esquema PostgreSQL se crea y evoluciona con **SQL explícito** en
 | 2 | `CREATE TABLE IF NOT EXISTS appointments` (`BIGSERIAL`, `TEXT`, `created_at` UTC) |
 | 3 | `CREATE TABLE IF NOT EXISTS automation_events` (`event_id TEXT NOT NULL UNIQUE`) |
 | 4 | `CREATE UNIQUE INDEX IF NOT EXISTS ux_appointments_slot_open ON appointments(service, date, time) WHERE status <> 'cancelled'` |
+| 5 | `CREATE TABLE IF NOT EXISTS users` (cuentas internas, `CHECK` de rol y único `lower(username)`) |
+| 6 | `CREATE TABLE IF NOT EXISTS sessions` (sesión opaca en servidor, índice por cuenta y expiración) |
+| 7 | `CREATE TABLE IF NOT EXISTS login_attempts` (ventana de intentos por usuario) |
+| 8 | `CREATE TABLE IF NOT EXISTS audit_log` (catálogos de acción/resultado e índices de consulta) |
+| 9 | `CREATE INDEX IF NOT EXISTS audit_log_occurred_idx ON audit_log(occurred_at)` (índice de purga, idempotente) |
+
+Las migraciones `1..9` son las de `PG_SCHEMA_STEPS` en
+`consultorio/persistence/database.py`; los pasos `5..9` pertenecen a la Spec 020
+(acceso por roles). Ver el procedimiento de cuentas y corte en
+`docs/operaciones/acceso-020.md`.
 
 Detalles operativos:
 
@@ -280,7 +290,7 @@ SELECT version, applied_at FROM "<schema>".schema_migrations ORDER BY version;
 
 Salida esperada (PostgreSQL 16.15): `UNIQUE (event_id)`, el índice
 `ux_appointments_slot_open` con `(service, date, "time") WHERE (status <>
-'cancelled'::text)` y las versiones `1..4` en `schema_migrations`.
+'cancelled'::text)` y las versiones `1..9` en `schema_migrations`.
 
 ## Arranque sin base de datos y recuperación perezosa
 
@@ -429,10 +439,15 @@ el arranque y aplica el mismo DDL
 idempotente de la sección anterior. En T13 se partió de `public` vacío y el
 esquema lo creó la app real, sin DDL manual:
 
-- tablas `appointments`, `automation_events`, `schema_migrations`;
+- tablas `appointments`, `automation_events`, `schema_migrations` y, desde la
+  Spec 020, `users`, `sessions`, `login_attempts` y `audit_log`;
 - índice parcial `ux_appointments_slot_open`;
 - `UNIQUE(event_id)` en `automation_events`;
-- migraciones 1..4 y defaults UTC.
+- migraciones 1..9 y defaults UTC.
+
+El aprovisionamiento de las dos cuentas internas y el corte seguro con acceso
+por sesión (con la retirada del token compartido) se documentan en
+`docs/operaciones/acceso-020.md`.
 
 La evidencia completa está en
 `docs/evidencias/hu-019/e2e-neon.md`.
@@ -504,10 +519,14 @@ tokens.
 
 > **Antes de borrar:** revisar **Environment** y anotar, sin copiar valores a
 > documentos, las variables configuradas manualmente que no estén en
-> `render.yaml` (por ejemplo `AUTOMATION_WEBHOOK_URL`,
-> `AUTOMATION_WEBHOOK_AUTH_HEADER` y `CONSULTORIO_ADMIN_TOKEN`). Al recrear el
-> servicio hay que volver a introducirlas en el panel si se necesitan; sus
-> valores son secretos y no se versionan.
+> `render.yaml` (por ejemplo `AUTOMATION_WEBHOOK_URL` y
+> `AUTOMATION_WEBHOOK_AUTH_HEADER`). Al recrear el servicio hay que volver a
+> introducirlas en el panel si se necesitan; sus valores son secretos y no se
+> versionan.
+>
+> **Spec 020:** el token compartido de la 018 ya no se usa. No se debe conservar
+> ni recrear esa variable en el panel de Render; el corte y su retirada se
+> detallan en `docs/operaciones/acceso-020.md`.
 
 1. Abrir el Blueprint `exs-db6f05gn74is73aq3070` (o el Blueprint vinculado al
    repositorio).
@@ -572,8 +591,10 @@ SELECT conname FROM pg_constraint c
    AND c.contype = 'u';
 ```
 
-Resultado esperado: versiones `1..4`, el índice `ux_appointments_slot_open` y la
-restricción `UNIQUE (event_id)`.
+Resultado esperado: versiones `1..9`, el índice `ux_appointments_slot_open` y la
+restricción `UNIQUE (event_id)`. Para comprobar las tablas de acceso de la
+Spec 020 (`users`, `sessions`, `login_attempts`, `audit_log`) y las cuentas
+provisionadas, ver `docs/operaciones/acceso-020.md`.
 
 #### Paso 6 — Reserva completa
 
