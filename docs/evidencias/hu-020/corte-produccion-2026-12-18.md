@@ -154,5 +154,5 @@ operadora y al comportamiento externo del servicio.
 completado, despliegue activo, vías por token en **401** y servicio operativo
 tras retirar `CONSULTORIO_ADMIN_TOKEN`.
 
-Pendiente administrativo: commit y push de esta evidencia y de la actualización
-de `MEMORY.md`.
+Evidencia registrada en `main` y subida a `origin/main`: commit `21d5105`
+(2026-12-18).

@@ -1129,8 +1129,8 @@ aporte.
   `login/success`, 1 `login/failure`, 4 `logout`; 0 sesiones activas. Render:
   `/acceso` 200; vías `?token=`, `X-Admin-Token` y `admin_token` → 401;
   `CONSULTORIO_ADMIN_TOKEN` retirada por la operadora y servicio reiniciado.
-  Evidencia: `docs/evidencias/hu-020/corte-produccion-2026-12-18.md`; pendiente
-  commit/push de evidencia y MEMORY.
+  Evidencia: `docs/evidencias/hu-020/corte-produccion-2026-12-18.md`; commit
+  `21d5105` y push a `origin/main` (2026-12-18).
 - **Spec 011**: su reconciliación (roles, literales, RF-5..RF-7) se hará **después** de
   la 020. No modificar antes.
 - **Blog 013/014**: entra en la siguiente iteración. **WhatsApp 009**: aplazado.
